@@ -12,7 +12,7 @@ const COMMENTS = [
   { id: 2, body: '@c8y-ui-agent fix, keep the old icon', user: { login: 'alice' }, author_association: 'MEMBER', created_at: '2026-11-02T10:00:00Z' },
 ]
 
-function fakeGitHub(branch?: string, pulls: Array<{ number: number, state: string }> = []): { github: GitHub, paths: string[] } {
+function fakeGitHub(branch?: string, pulls: Array<{ number: number, state: string, head?: { sha: string } }> = []): { github: GitHub, paths: string[] } {
   const paths: string[] = []
   const fake = async (url: string): Promise<Response> => {
     const path = url.replace('https://api.test/repos/o/r', '')
@@ -67,11 +67,14 @@ describe('writeContext', () => {
     // An apply job that pushed and then failed to open the pull request.
     const none = fakeGitHub(branch)
     expect(await writeContext({ github: none.github, number: 12, playbook: 'fix', defaultSha: SHA, out })).toEqual({ base: branch, rework: true, files: ['issue.md'], omitted: 0 })
+    // Commits pushed after the pull request closed: a later run that failed to open its pull request, or a person.
+    const pushed = fakeGitHub(branch, [{ number: 20, state: 'closed', head: { sha: 'c'.repeat(40) } }])
+    expect(await writeContext({ github: pushed.github, number: 12, playbook: 'fix', defaultSha: SHA, out })).toEqual({ base: branch, rework: true, files: ['issue.md'], omitted: 0 })
   })
 
-  it('starts from the default branch when every pull request from the agent branch is closed or merged', async () => {
+  it('starts from the default branch when the agent branch is at the head of a closed or merged pull request', async () => {
     const branch = 'b'.repeat(40)
-    const { github } = fakeGitHub(branch, [{ number: 31, state: 'closed' }])
+    const { github } = fakeGitHub(branch, [{ number: 31, state: 'closed', head: { sha: branch } }, { number: 20, state: 'closed', head: { sha: 'c'.repeat(40) } }])
     expect(await writeContext({ github, number: 12, playbook: 'fix', defaultSha: SHA, out })).toEqual({ base: SHA, rework: false, stale: branch, files: ['issue.md'], omitted: 0 })
   })
 })

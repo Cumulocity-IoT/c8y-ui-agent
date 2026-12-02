@@ -34,7 +34,7 @@ export interface Issue {
   pull_request?: unknown
   html_url?: string
 }
-export interface PullRequest { number: number, html_url: string, draft?: boolean, state?: string }
+export interface PullRequest { number: number, html_url: string, draft?: boolean, state?: string, head?: { sha?: string } }
 
 export class GitHub {
   private readonly api: string

@@ -169,6 +169,19 @@ describe('apply', () => {
     expect(calls.find(c => c.method === 'POST' && c.path === '/pulls')?.body).toMatchObject({ head: 'agent/12-fix', base: 'main' })
   })
 
+  it('creates the branch when the stale branch was deleted after the check\'s checkout', async () => {
+    commit(r.agent, { 'src/app.ts': 'rejected\n' })
+    run(r.agent, 'push', '--quiet', r.origin, 'HEAD:refs/heads/agent/12-fix')
+    const stale = run(r.agent, 'rev-parse', 'HEAD')
+    run(r.agent, 'reset', '--quiet', '--hard', r.base)
+    r.refresh()
+    const head = commit(r.agent, { 'src/app.ts': 'fresh\n' })
+    run(r.origin, 'update-ref', '-d', 'refs/heads/agent/12-fix')
+    const { github } = fakeGitHub()
+    expect(await apply({ ...options(PR, github), stale })).toMatchObject({ ok: true, pullRequest: { number: 40 } })
+    expect(run(r.origin, 'rev-parse', 'agent/12-fix')).toBe(head)
+  })
+
   it('keeps .c8y-agent/ changes of the setup playbook out of a pull request that is not a draft', async () => {
     commit(r.agent, { '.c8y-agent/playbooks/x.md': 'x\n' })
     const result = { ...PR, pullRequest: { ...PR.pullRequest, draft: true } }

@@ -75,8 +75,21 @@ function push(options: ApplyOptions, report: CheckReport, head: string): void {
   const ref = `refs/heads/${report.branch}`
   // No plain --force: a branch that moved since the run started rejects the push. A branch already at head is a no-op.
   // A stale branch is replaced only while it is at the head the check saw.
-  const lease = report.replaces ? [`--force-with-lease=${ref}:${report.replaces}`] : []
-  git(options.dir)(['push', '--quiet', '--no-verify', ...lease, remote, `${head}:${ref}`], { env: pushEnv(remote, options.token) })
+  const env = pushEnv(remote, options.token)
+  const run = git(options.dir)
+  if (!report.replaces) {
+    run(['push', '--quiet', '--no-verify', remote, `${head}:${ref}`], { env })
+    return
+  }
+  try {
+    run(['push', '--quiet', '--no-verify', `--force-with-lease=${ref}:${report.replaces}`, remote, `${head}:${ref}`], { env })
+  }
+  catch (error) {
+    // Someone deleted the stale branch after the check's checkout: create it, again without force.
+    if (run(['ls-remote', '--heads', remote, ref], { env }).trim() !== '')
+      throw error
+    run(['push', '--quiet', '--no-verify', remote, `${head}:${ref}`], { env })
+  }
 }
 
 /** Pushes nothing: the status comment names the rules, and agent:failed is added. */

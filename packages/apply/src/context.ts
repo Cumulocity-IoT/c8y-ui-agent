@@ -24,14 +24,15 @@ export interface ContextOptions {
 export interface Context {
   /**
    * The agent branch's head if a rework round continues it, otherwise the default branch's head. A rework round
-   * continues a branch with an open pull request, or with none yet (an apply job that pushed, then failed).
+   * continues any agent branch that is not stale.
    */
   base: string
   /** Whether the run continues the agent branch. */
   rework: boolean
   /**
-   * The head of a stale agent branch: every pull request from it is closed or merged. The run starts from the default
-   * branch, and the apply job replaces the branch only while it is still at this commit.
+   * The head of a stale agent branch: every pull request from it is closed or merged, and the branch is still at the head
+   * of one of them. The run starts from the default branch, and the apply job replaces the branch only while it is
+   * still at this commit.
    */
   stale?: string
   files: string[]
@@ -104,9 +105,11 @@ export async function writeContext(options: ContextOptions): Promise<Context> {
     ].join('\n'))
     files.push('request.md')
   }
-  // A closed pull request was rejected, a merged one is done: neither's commits belong in the next run.
+  // A closed pull request was rejected, a merged one is done: neither's commits belong in the next run. Stale only while
+  // the branch is still at such a pull request's head: commits pushed after it closed (an apply job that pushed and
+  // failed to open the next pull request, or a person) are continued.
   const pulls = branchHead === undefined ? [] : await github.pullRequests(branchName(number, options.playbook), 'all')
-  const stale = branchHead !== undefined && pulls.length > 0 && pulls.every(pull => pull.state !== 'open')
+  const stale = branchHead !== undefined && pulls.every(pull => pull.state !== 'open') && pulls.some(pull => pull.head?.sha === branchHead)
   if (stale)
     return { base: options.defaultSha, rework: false, stale: branchHead, files, omitted: thread.omitted }
   return { base: branchHead ?? options.defaultSha, rework: branchHead !== undefined, files, omitted: thread.omitted }
