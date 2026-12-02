@@ -37,6 +37,7 @@ Options of check and apply:
   --result <file>          result.json of the agent job
   --bundle <file>          its git bundle, if it made commits
   --base <sha>             the commit the run started from (from the workflow, not the agent job)
+  --stale <sha>            the stale agent branch's head the run replaces (c8y-ui-apply context's output stale)
   --default-branch <name>  the repository's default branch
   --number <n>             the issue or pull request of the run
   --playbook <name>        the run's playbook
@@ -51,6 +52,7 @@ const { values, positionals } = parseArgs({
     'result': { type: 'string' },
     'bundle': { type: 'string' },
     'base': { type: 'string' },
+    'stale': { type: 'string' },
     'default-branch': { type: 'string' },
     'default-ref': { type: 'string' },
     'number': { type: 'string' },
@@ -103,6 +105,7 @@ function checkOptions(): CheckOptions {
     resultFile: resolve(required('result')),
     bundleFile: values.bundle ? resolve(values.bundle) : undefined,
     base: required('base'),
+    ...(values.stale ? { stale: values.stale } : {}),
     defaultBranch: required('default-branch'),
     defaultRef: values['default-ref'],
     number: Number(required('number')),
@@ -169,6 +172,9 @@ async function main(): Promise<number> {
       })
       output('base', context.base)
       output('rework', String(context.rework))
+      output('stale', context.stale ?? '')
+      if (context.stale)
+        log(`the agent branch's pull requests are closed: the run starts from the default branch and replaces ${context.stale.slice(0, 12)}`)
       if (context.omitted > 0)
         log(`issue.md leaves out the ${context.omitted} oldest comment(s) for size`)
       out(context)

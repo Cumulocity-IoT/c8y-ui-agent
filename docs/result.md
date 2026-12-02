@@ -7,7 +7,7 @@ An agent run writes nothing to GitHub. Its job ends with two files, and a separa
 | Agent | No GitHub credential | Writes `result.json`; `c8y-ui-apply bundle` packs its commits since the base into `agent.bundle`. Uploads both as an artifact. |
 | Apply | First no token, then an App token | `c8y-ui-apply check` in a fresh checkout. Then `c8y-ui-apply apply` with a token whose permissions depend on the check: push, pull request, labels, status comment; or only the status comment that names the rejected rules. |
 
-Everything the agent job produces is untrusted: the agent can change any file on its runner, including the artifact. The apply job therefore takes the number, the playbook, the playbook's result (`pull-request` or `comment`, from `c8y-ui-apply playbook`, [pack.md](pack.md)), the base commit, and the default branch from the workflow (the filter and context jobs), never from the agent's files. The number is the issue the run works on: it names the branch `agent/<number>-<playbook>` and receives the status comment. A rework round started on the agent's pull request passes the issue number from the branch name.
+Everything the agent job produces is untrusted: the agent can change any file on its runner, including the artifact. The apply job therefore takes the number, the playbook, the playbook's result (`pull-request` or `comment`, from `c8y-ui-apply playbook`, [pack.md](pack.md)), the base commit, the stale branch head, and the default branch from the workflow (the filter and context jobs), never from the agent's files. The number is the issue the run works on: it names the branch `agent/<number>-<playbook>` and receives the status comment. A rework round started on the agent's pull request passes the issue number from the branch name.
 
 ## result.json
 
@@ -43,7 +43,7 @@ Unknown fields are errors, so a typo does not pass silently. The file is at most
 | Rule | Fails when |
 |---|---|
 | `result` | `result.json` is missing, not a file, larger than 1 MB, or invalid; `pull-request` without commits, or from a playbook whose result is `comment`; `comment` or `failed` with commits |
-| `base` | The base is not in the checkout; or the agent branch `agent/<number>-<playbook>` exists and is neither at the base (a rework round starts from the branch) nor at the bundle's head (a re-run after a push that succeeded); or the branch does not exist and the base is not on the default branch |
+| `base` | The base is not in the checkout; or the agent branch `agent/<number>-<playbook>` exists and is neither at the base (a rework round starts from the branch), nor at the stale head the run replaces (`--stale`, D21), nor at the bundle's head (a re-run after a push that succeeded); or the branch does not exist or is replaced, and the base is not on the default branch |
 | `bundle` | Larger than 50 MB; its prerequisites are not in the repository; more than one head; commits that do not descend from the base; more than 50 commits; merge commits; a commit message that skips CI (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, `skip-checks: true`) |
 | `github` | A changed path under `.github/` |
 | `agent-config` | A changed path under `.c8y-agent/`, except from the `setup` playbook in a draft pull request |
@@ -61,7 +61,7 @@ Unknown fields are errors, so a typo does not pass silently. The file is at most
 
 `c8y-ui-apply apply` runs the check again, then:
 
-- **Check passed, `pull-request`:** pushes the bundle's head to `agent/<number>-<playbook>` without force, so a branch that moved since the run started rejects the push; a branch already at the head is left as it is. Opens a pull request against the default branch, or updates the title and body of the open one. If the commits change `.c8y-agent/` (the `setup` playbook) and the open pull request is not a draft, nothing is pushed and the result is rejected. Then the labels, then the status comment with a link to the pull request.
+- **Check passed, `pull-request`:** pushes the bundle's head to `agent/<number>-<playbook>` without force, so a branch that moved since the run started rejects the push; a branch already at the head is left as it is. A stale branch (`--stale`: no open pull request, and still at the head of a closed or merged one) is replaced with `--force-with-lease` at the stale head the check saw; if it was deleted meanwhile, it is created without force. If a pull request from it is open again when the apply job looks, nothing is pushed and the result is rejected. Opens a pull request against the default branch, or updates the title and body of the open one. If the commits change `.c8y-agent/` (the `setup` playbook) and the open pull request is not a draft, nothing is pushed and the result is rejected. Then the labels, then the status comment with a link to the pull request.
 - **Check passed, `comment` or `failed`:** the labels and the status comment.
 - **Labels:** `labels.remove`, then `labels.add`. Outcome `failed` adds `agent:failed`; any other outcome removes it, unless `labels.add` has it.
 - **Check failed:** pushes nothing. The status comment lists each rule and file; `agent:failed` is added. The commits stay in the run's artifact.

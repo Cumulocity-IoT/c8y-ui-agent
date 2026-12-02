@@ -28,7 +28,7 @@ jobs:
       C8Y_UI_AGENT_APP_KEY: ${{ secrets.C8Y_UI_AGENT_APP_KEY }}
 ```
 
-Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permissions are the most any job of the run gets; each job asks for less. Pass the three secrets by name rather than `secrets: inherit`, so the run gets no others. Turn on "Automatically delete head branches" in the repository's settings: a run continues an existing agent branch (see Jobs).
+Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permissions are the most any job of the run gets; each job asks for less. Pass the three secrets by name rather than `secrets: inherit`, so the run gets no others. Turn on "Automatically delete head branches" in the repository's settings: merged agent branches then go away. A run does not continue an agent branch that is still at the head of a closed or merged pull request; see Jobs.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -60,7 +60,7 @@ Not supported yet: commands on pull requests (rework rounds from a review), auto
 | Job | Holds | Does |
 |---|---|---|
 | filter | `packages: read` | Finds the release of the workflow, installs `c8y-ui-apply`, and runs `route`. Comments without the handle, labels without `agent:`, and events from bots end in the job's `if`, without a runner. |
-| context | A read token (`contents`, `issues`, `pull-requests`, `packages`) | Checks out `.c8y-agent/` of the default branch and the pack (`job.workflow_sha`). `c8y-ui-apply playbook` resolves the playbook and writes the system prompt; `c8y-ui-apply context` writes the issue thread and the request, and sets the base: the agent branch's head if it exists, else the default branch's head. Uploads `c8y-ui-agent-context`. |
+| context | A read token (`contents`, `issues`, `pull-requests`, `packages`) | Checks out `.c8y-agent/` of the default branch and the pack (`job.workflow_sha`). `c8y-ui-apply playbook` resolves the playbook and writes the system prompt; `c8y-ui-apply context` writes the issue thread and the request, and sets the base: the agent branch's head if it exists and is not stale, else the default branch's head. A branch is stale when it has no open pull request and is still at the head of a closed or merged one: the step output `stale` names its head, and the apply job replaces the branch (D21). Uploads `c8y-ui-agent-context`. |
 | agent | `contents: read`, `packages: read`, for checkout and installs; no token in the agent's step | Checks out the repository at the base with its history, installs its dependencies (pnpm or npm) and the agent's tools, takes the profile, and runs Claude Code. Bundles the commits and uploads `c8y-ui-agent-result`. |
 | apply | First no token, then an App token | Checks the result in a fresh checkout and writes it ([result.md](result.md)). A playbook the repository cannot run (unknown, switched off, broken) gets a status comment from here instead of an agent run. |
 
@@ -87,7 +87,7 @@ The context and agent jobs check out the pack at `job.workflow_sha`, the commit 
 
 - **The agent job's tokens.** The agent's step gets no token, but the agent controls its runner (with `sudo`): it can reach the job token (read-only `contents` and `packages` of the calling repository, valid until the job ends) and the Actions runtime token ([result.md](result.md), Limits). A run that continues an agent branch also runs that branch's install scripts with the job token in the environment, so an earlier run's change to `package.json` scripts runs there.
 - **The model key.** `ANTHROPIC_API_KEY` is in the agent's environment. An instruction in an issue that the model follows could send it out: to another host while the network is open (Not yet), and also through channels an egress allowlist does not close: the job log, the job summary, the artifact, a comment, or a commit. The check before the upload catches only the plain key. Use a key of a workspace with a spend limit for the agent, and rotate it.
-- **A stale agent branch.** If `agent/<number>-<playbook>` still exists after its pull request was merged or closed, the next run on the issue continues it. Delete such branches (the repository setting above does it on merge).
+- **A stale agent branch** (D21). If `agent/<number>-<playbook>` still exists after its pull request was merged or closed, the next run starts from the default branch and replaces the branch with `--force-with-lease`. A ruleset that blocks force pushes on `agent/*` makes that push fail; the status comment reports it, and deleting the branch lets the next run through. A branch that moved after its pull request closed is continued: an apply job that pushed and then failed to open the next pull request leaves one, and so does a person who pushed to it.
 - **The trigger label** stays when the filter or context job fails, or the apply job does not run.
 
 ## Not yet

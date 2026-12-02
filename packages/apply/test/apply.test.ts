@@ -140,6 +140,48 @@ describe('apply', () => {
     expect(await apply({ ...rework, dir: r.fresh })).toMatchObject({ ok: true })
   })
 
+  it('replaces a stale agent branch with a new pull request, unless it moved or its pull request was reopened', async () => {
+    commit(r.agent, { 'src/app.ts': 'rejected\n' })
+    run(r.agent, 'push', '--quiet', r.origin, 'HEAD:refs/heads/agent/12-fix')
+    const stale = run(r.agent, 'rev-parse', 'HEAD')
+    run(r.agent, 'reset', '--quiet', '--hard', r.base)
+    r.refresh()
+    const head = commit(r.agent, { 'src/app.ts': 'fresh\n' })
+
+    const reopened = fakeGitHub({ pulls: [{ number: 31, html_url: 'u' }] })
+    expect(await apply({ ...options(PR, reopened.github), stale })).toMatchObject({ ok: false, report: { violations: [{ rule: 'base', message: expect.stringContaining('#31 from agent/12-fix was reopened') }] } })
+    expect(run(r.origin, 'rev-parse', 'agent/12-fix')).toBe(stale)
+
+    // The branch moved after the apply job's checkout: the lease fails, the branch stays.
+    const seed = join(r.root, 'seed')
+    run(seed, 'fetch', '--quiet', r.origin, 'agent/12-fix')
+    run(seed, 'checkout', '--quiet', 'FETCH_HEAD')
+    const moved = commit(seed, { 'src/other.ts': 'x\n' })
+    run(seed, 'push', '--quiet', r.origin, 'HEAD:refs/heads/agent/12-fix')
+    const late = fakeGitHub()
+    expect(await apply({ ...options(PR, late.github), stale })).toMatchObject({ ok: false, error: expect.stringMatching(/^git push failed/) })
+    expect(run(r.origin, 'rev-parse', 'agent/12-fix')).toBe(moved)
+
+    run(seed, 'push', '--quiet', '--force', r.origin, `${stale}:refs/heads/agent/12-fix`)
+    const { github, calls } = fakeGitHub()
+    expect(await apply({ ...options(PR, github), stale })).toMatchObject({ ok: true, pullRequest: { number: 40 } })
+    expect(run(r.origin, 'rev-parse', 'agent/12-fix')).toBe(head)
+    expect(calls.find(c => c.method === 'POST' && c.path === '/pulls')?.body).toMatchObject({ head: 'agent/12-fix', base: 'main' })
+  })
+
+  it('creates the branch when the stale branch was deleted after the check\'s checkout', async () => {
+    commit(r.agent, { 'src/app.ts': 'rejected\n' })
+    run(r.agent, 'push', '--quiet', r.origin, 'HEAD:refs/heads/agent/12-fix')
+    const stale = run(r.agent, 'rev-parse', 'HEAD')
+    run(r.agent, 'reset', '--quiet', '--hard', r.base)
+    r.refresh()
+    const head = commit(r.agent, { 'src/app.ts': 'fresh\n' })
+    run(r.origin, 'update-ref', '-d', 'refs/heads/agent/12-fix')
+    const { github } = fakeGitHub()
+    expect(await apply({ ...options(PR, github), stale })).toMatchObject({ ok: true, pullRequest: { number: 40 } })
+    expect(run(r.origin, 'rev-parse', 'agent/12-fix')).toBe(head)
+  })
+
   it('keeps .c8y-agent/ changes of the setup playbook out of a pull request that is not a draft', async () => {
     commit(r.agent, { '.c8y-agent/playbooks/x.md': 'x\n' })
     const result = { ...PR, pullRequest: { ...PR.pullRequest, draft: true } }
