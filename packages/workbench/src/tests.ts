@@ -1,7 +1,7 @@
 // One e2e run of an app in a checkout: the emulated tenant, the app's dev server (`ng serve`) and the test runner
 // (Cypress or Playwright), through the Cumulocity UI SDK (runE2e), with every test's outcome as data (reporter/) and
 // the emulator's gaps.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
@@ -116,16 +116,23 @@ export function testRunner(target: Target, e2eRoot: string, configFile: string |
 }
 
 /**
- * runE2e passes one spec argument. Cypress takes a comma-separated list; Playwright a regular expression on the test
- * file's absolute path, which `/…/` keeps from being read as a substring with flags.
+ * runE2e passes one spec argument. Cypress takes a comma-separated list, relative to the e2e root; Playwright a regular
+ * expression on the test file's absolute path, which `/…/` keeps from being read as a substring with flags. It names
+ * the files below the e2e root, as given and as its real path (Playwright reports real paths).
  */
-export function specArgument(runner: E2eRunner, specs: string[]): string | undefined {
+export function specArgument(runner: E2eRunner, specs: string[], e2eRoot: string): string | undefined {
   if (specs.length === 0)
     return undefined
   if (runner === 'cypress')
     return specs.join(',')
-  const escape = (spec: string): string => spec.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-  return `/(?:^|\\/)(?:${specs.map(escape).join('|')})$/`
+  const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+  let real = e2eRoot
+  try {
+    real = realpathSync(e2eRoot)
+  }
+  catch {}
+  const roots = [...new Set([e2eRoot, real])].map(root => escape(root.replace(/\/$/, '')))
+  return `/^(?:${roots.join('|')})\\/(?:${specs.map(escape).join('|')})$/`
 }
 
 /**
@@ -207,7 +214,7 @@ export async function runTests(options: RunTestsOptions): Promise<TestRun> {
       auth: target.e2eAuth ?? 'open',
       port,
       devPort,
-      spec: specArgument(runner, options.specs.map(spec => relative(e2eRoot, resolve(checkout, spec)))),
+      spec: specArgument(runner, options.specs.map(spec => relative(e2eRoot, resolve(checkout, spec))), e2eRoot),
       env: {
         ...substitute(target.e2eEnv, urls),
         ...(runner === 'playwright' ? { PW_TEST_REPORTER: PLAYWRIGHT_REPORTER, C8Y_WORKBENCH_E2E_ROOT: e2eRoot } : { CYPRESS_REPORTER: REPORTER }),

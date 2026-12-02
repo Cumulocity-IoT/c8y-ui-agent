@@ -206,6 +206,10 @@ describe('discover', () => {
     expect(configured.e2e?.runner).toBe('playwright')
     expect(configured.configured).toEqual(['e2e.runner'])
     expect(targetFromProfile('/r', configured).e2eRunner).toBe('playwright')
+    // A detected runner stays with the run, which takes it from the config file: an explicit one may name another.
+    expect(targetFromProfile('/r', discover(repo(both)), { e2eConfig: 'playwright.mock.config.ts' }).e2eRunner).toBeUndefined()
+    // A Cypress project keeps its root next to a Playwright project.
+    expect(discover(repo({ 'cypress.config.ts': '', 'tools/playwright.config.ts': '' })).e2e).toMatchObject({ root: '.', runner: 'cypress' })
   })
 
   it('applies config.yml\'s e2e settings when no e2e root is settled', () => {
@@ -263,12 +267,11 @@ describe('targetFromProfile', () => {
   it('takes explicit settings over the profile, and adds up the environment', () => {
     const dir = repo({ ...WORKSPACE, '.c8y-agent/config.yml': 'e2e: { env: { A: "1", B: "2" } }' })
     const profile = discover(dir)
-    expect(targetFromProfile(dir, profile)).toEqual({ repo: dir, world: 'test/mock/world.json', e2eRoot: 'test', e2eRunner: 'cypress', e2eConfig: 'config/{app}.config.ts', e2eConfigOptional: true, e2eAuth: 'login', e2eEnv: { A: '1', B: '2' } })
+    expect(targetFromProfile(dir, profile)).toEqual({ repo: dir, world: 'test/mock/world.json', e2eRoot: 'test', e2eConfig: 'config/{app}.config.ts', e2eConfigOptional: true, e2eAuth: 'login', e2eEnv: { A: '1', B: '2' } })
     expect(targetFromProfile(dir, profile, { world: 'other.json', e2eAuth: 'open', e2eConfig: undefined, e2eEnv: { B: '3' } })).toEqual({
       repo: dir,
       world: 'other.json',
       e2eRoot: 'test',
-      e2eRunner: 'cypress',
       e2eConfig: 'config/{app}.config.ts',
       e2eConfigOptional: true,
       e2eAuth: 'open',

@@ -2,14 +2,17 @@
 // test, in the format of the Cypress reporter (index.cjs). runTests sets it with PW_TEST_REPORTER, which Playwright adds
 // to the reporters of the repository's config (D20). CommonJS without dependencies: Playwright loads it in its own Node.
 //
-// Playwright calls onTestEnd once per attempt; a test's last attempt is the one it does not retry. Tests that did not
-// run (a failed beforeAll in serial mode, a stopped run) get no call and are written in onEnd.
+// Written in onEnd, from each test's last attempt: Playwright retries tests that passed or were skipped too (a serial
+// group after a failure, the tests a failed beforeAll skipped), so no attempt before the end is known to be the last.
+// Tests that did not run (a stopped run) have no attempt.
 'use strict'
 const { appendFileSync, realpathSync } = require('node:fs')
 const { relative } = require('node:path')
 
 const ANSI = /\u001B\[[0-9;]*[A-Za-z]/g
 const HOOKS = [[/beforeAll/i, 'before all'], [/beforeEach/i, 'before each'], [/afterAll/i, 'after all'], [/afterEach/i, 'after each']]
+
+const message = error => String((error && (error.message || error.value)) || '').replace(ANSI, '').slice(0, 2000)
 
 /** The describe titles and the test's own: no root, project or file suite, as Cypress' title path. */
 function titlePath(test) {
@@ -19,12 +22,18 @@ function titlePath(test) {
   return titles
 }
 
-/** The hook or fixture an error came from: the first failed step of the Before Hooks or After Hooks of the attempt. */
+/**
+ * The hook or fixture a failure came from: the first failed step of the Before Hooks, or of the After Hooks when its
+ * error is the attempt's first one. A test body that failed before a failing afterEach or fixture teardown failed in
+ * the test.
+ */
 function failedHook(result) {
   for (const step of result.steps || []) {
     if (step.category !== 'hook' || !step.error)
       continue
     const after = /after/i.test(step.title)
+    if (after && message(step.error) !== message(result.error))
+      return undefined
     const failed = (step.steps || []).find(child => child.error)
     const name = failed && HOOKS.find(([pattern]) => pattern.test(failed.title))
     if (name)
@@ -45,12 +54,9 @@ function real(path) {
   }
 }
 
-const message = error => String((error && (error.message || error.value)) || '').replace(ANSI, '').slice(0, 2000)
-
 class WorkbenchReporter {
   constructor() {
     this.file = process.env.C8Y_WORKBENCH_RESULTS
-    this.written = new Set()
   }
 
   printsToStdio() {
@@ -61,21 +67,12 @@ class WorkbenchReporter {
     this.suite = suite
   }
 
-  onTestEnd(test, result) {
-    const last = result.status === 'passed' || result.status === 'skipped' || result.status === 'interrupted' || result.retry >= test.retries || result.status === test.expectedStatus
-    if (last)
-      this.write(test, result)
-  }
-
   onEnd() {
-    for (const test of this.suite ? this.suite.allTests() : []) {
-      if (!this.written.has(test))
-        this.write(test, undefined)
-    }
+    for (const test of this.suite ? this.suite.allTests() : [])
+      this.write(test, test.results[test.results.length - 1])
   }
 
   write(test, result) {
-    this.written.add(test)
     // Relative to the e2e root, as Cypress names specs; Playwright may run elsewhere (pnpm exec: the package's directory).
     const root = real(process.env.C8Y_WORKBENCH_E2E_ROOT || process.cwd())
     const line = { spec: relative(root, real(test.location.file)).split('\\').join('/'), title: titlePath(test) }
@@ -87,7 +84,8 @@ class WorkbenchReporter {
       line.state = declared ? 'pending' : 'skipped'
     else if (outcome === 'expected' || outcome === 'flaky') {
       line.state = 'passed'
-      if (test.results.length > 1)
+      // Flaky: an earlier attempt failed. A test that passed in every attempt of a retried serial group is not.
+      if (outcome === 'flaky')
         line.attempts = test.results.length
     }
     else {

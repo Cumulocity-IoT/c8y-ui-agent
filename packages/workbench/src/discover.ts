@@ -189,9 +189,15 @@ function appCommands(scripts: string[], names: string[], pm: Profile['packageMan
   return commands
 }
 
-/** The e2e projects: the repository itself or directories one level below it with a Cypress or Playwright config. */
+/**
+ * The e2e projects: the repository itself or directories one level below it with a Cypress or Playwright config. When
+ * there are several, and one of them is the only Cypress project, that one: as before Playwright projects counted.
+ */
 function e2eRoots(repo: string): string[] {
-  return ['.', ...subdirectories(repo)].filter(dir => E2E_CONFIGS.some(file => isFile(join(repo, dir, file))))
+  const dirs = ['.', ...subdirectories(repo)]
+  const roots = dirs.filter(dir => E2E_CONFIGS.some(file => isFile(join(repo, dir, file))))
+  const cypress = roots.filter(dir => E2E_CONFIGS.some(file => file.startsWith('cypress.') && isFile(join(repo, dir, file))))
+  return roots.length > 1 && cypress.length === 1 ? cypress : roots
 }
 
 /** Config files of the e2e root and one level below it, relative to the root. */
@@ -382,7 +388,8 @@ export function targetFromProfile(repo: string, profile: Profile, overrides: Tar
     world: profile.world?.file ?? '',
     ...(e2e && {
       ...(e2e.root !== undefined && { e2eRoot: e2e.root }),
-      ...(e2e.runner && { e2eRunner: e2e.runner }),
+      // A configured runner only: a detected one follows the config file, which an explicit e2eConfig may change.
+      ...(e2e.runner && profile.configured.includes('e2e.runner') && { e2eRunner: e2e.runner }),
       ...(e2e.config && { e2eConfig: e2e.config, e2eConfigOptional: !profile.configured.includes('e2e.config') }),
       ...(e2e.auth && { e2eAuth: e2e.auth }),
     }),
