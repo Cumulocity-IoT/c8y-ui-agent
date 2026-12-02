@@ -28,7 +28,7 @@ jobs:
       C8Y_UI_AGENT_APP_KEY: ${{ secrets.C8Y_UI_AGENT_APP_KEY }}
 ```
 
-Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permissions are the most any job of the run gets; each job asks for less. Pass the three secrets by name rather than `secrets: inherit`, so the run gets no others. Turn on "Automatically delete head branches" in the repository's settings: a run continues an existing agent branch (see Jobs).
+Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permissions are the most any job of the run gets; each job asks for less. Pass the three secrets by name rather than `secrets: inherit`, so the run gets no others. Before the first run, go through [Onboarding a repository](#onboarding-a-repository).
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -42,6 +42,27 @@ Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permiss
 |---|---|
 | `ANTHROPIC_API_KEY` | The agent job's Claude Code step |
 | `C8Y_UI_AGENT_CLIENT_ID`, `C8Y_UI_AGENT_APP_KEY` | The apply job's App tokens (organization secrets) |
+
+## Onboarding a repository
+
+The organization registers the App once ([github-app.md](github-app.md)). Then, per repository, before the first run:
+
+- [ ] **Install the App** on the repository ("Only select repositories"), and add the repository to the selected repositories of the organization secrets `C8Y_UI_AGENT_CLIENT_ID` and `C8Y_UI_AGENT_APP_KEY`.
+- [ ] **Package access:** add the repository under Manage Actions access of `@cumulocity-iot/c8y-ui-apply`, `@cumulocity-iot/c8y-ui-workbench`, `@cumulocity-iot/ui-sdk`, and `@cumulocity-iot/c8y-web-sdk-knowledge-mcp`. The packages stay private: only this repository's workflows can download them.
+- [ ] **Model key:** `ANTHROPIC_API_KEY` as a repository or organization secret, from a workspace with a spend limit. The agent can read it (Limits).
+- [ ] **Pull requests from forks** (public repositories): Settings → Actions → General → "Require approval for all outside collaborators". A fork's pull request can change a workflow and run it with the packages the repository may read; GitHub's default asks only first-time contributors.
+- [ ] **CI jobs that use secrets** (tenant passwords, deploy keys) must not run unreviewed on `agent/*` branches, because an agent pull request can change the scripts and tests they run (D2). Move those secrets into environment secrets, and select the environment by branch, with required reviewers on the agent's:
+
+  ```yaml
+  environment: ${{ startsWith(github.head_ref || github.ref_name, 'agent/') && 'e2e-agent' || 'e2e' }}
+  ```
+
+  Keep no copy of them as repository or organization secrets, which any job can read. The agent cannot change the workflow: the apply job rejects changes under `.github/`, and the App has no Workflows permission.
+- [ ] **The default branch** needs a pull request to change (branch protection or a ruleset), so that only people merge, whatever token pushes.
+- [ ] **Automatically delete head branches** (Settings → General): a run continues an agent branch that still exists, also after its pull request was merged or closed (Limits).
+- [ ] **The caller workflow** from [Calling it](#calling-it), pinned to a release tag.
+- [ ] **Corrections** in `.c8y-agent/config.yml` where discovery is wrong or incomplete: the e2e environment, the world file, `protect` ([discovery.md](discovery.md), [result.md](result.md)).
+- [ ] **First run:** start `triage` on an issue with `workflow_dispatch`, and check the job summary and the status comment.
 
 ## Starting a run
 
@@ -87,7 +108,7 @@ The context and agent jobs check out the pack at `job.workflow_sha`, the commit 
 
 - **The agent job's tokens.** The agent's step gets no token, but the agent controls its runner (with `sudo`): it can reach the job token (read-only `contents` and `packages` of the calling repository, valid until the job ends) and the Actions runtime token ([result.md](result.md), Limits). A run that continues an agent branch also runs that branch's install scripts with the job token in the environment, so an earlier run's change to `package.json` scripts runs there.
 - **The model key.** `ANTHROPIC_API_KEY` is in the agent's environment. An instruction in an issue that the model follows could send it out: to another host while the network is open (Not yet), and also through channels an egress allowlist does not close: the job log, the job summary, the artifact, a comment, or a commit. The check before the upload catches only the plain key. Use a key of a workspace with a spend limit for the agent, and rotate it.
-- **A stale agent branch.** If `agent/<number>-<playbook>` still exists after its pull request was merged or closed, the next run on the issue continues it. Delete such branches (the repository setting above does it on merge).
+- **A stale agent branch.** If `agent/<number>-<playbook>` still exists after its pull request was merged or closed, the next run on the issue continues it. Delete such branches ("Automatically delete head branches" does it on merge, see Onboarding).
 - **The trigger label** stays when the filter or context job fails, or the apply job does not run.
 
 ## Not yet
