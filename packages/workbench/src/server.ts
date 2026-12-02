@@ -34,7 +34,7 @@ export interface Workbench {
   server: McpServer
   previews: Previews
   screenshots: Screenshots
-  /** Abort a running check or proof and wait for its cleanup (worktrees, dev servers, Cypress). */
+  /** Abort a running check or proof and wait for its cleanup (worktrees, dev servers, the e2e runner). */
   stopRuns: () => Promise<void>
 }
 
@@ -69,7 +69,7 @@ export function createServer(target: Target, profile?: Profile): Workbench {
   server.registerTool('profile', {
     title: 'Repository profile',
     description: 'What discovery found in the repository, corrected by .c8y-agent/config.yml: package manager, Node, Web SDK and Angular versions, '
-      + 'the apps with their package scripts (test, build, e2e), the repository\'s lint and test commands, the e2e (Cypress) setup, the world file, '
+      + 'the apps with their package scripts (test, build, e2e), the repository\'s lint and test commands, the e2e setup (Cypress or Playwright), the world file, '
       + 'instruction files and skills. "unknown" lists what it could not settle. "settings" are what preview_up, check and prove_regression use: '
       + 'the profile with the workbench\'s options applied, as of the server\'s start.',
     annotations: { readOnlyHint: true },
@@ -164,21 +164,21 @@ export function createServer(target: Target, profile?: Profile): Workbench {
 
   server.registerTool('check', {
     title: 'Run e2e tests',
-    description: 'Run the app\'s e2e (Cypress) tests once on the working tree, on a fresh emulated tenant, and return each test\'s outcome and the '
+    description: 'Run the app\'s e2e tests (Cypress or Playwright) once on the working tree, on a fresh emulated tenant, and return each test\'s outcome and the '
       + 'emulator gaps: the quick check between edits. Status "passed": every test passed or is pending, and at least one passed; "failed": a test '
-      + 'failed or was skipped after a failed hook, a named spec reported no tests, or Cypress counted failures without a test (see failures, error '
-      + 'and log); "build-failed": the app did not build; "error": Cypress did not run, reported no tests at all, or every test is pending. '
+      + 'failed or was skipped after a failed hook, a named spec reported no tests, or the runner failed without a failed test (see failures, error '
+      + 'and log); "build-failed": the app did not build; "error": the runner did not run, reported no tests at all, or every test is pending. '
       + '"retried" lists flaky tests that passed only on a retry. Runs in the checkout as it is, with its installed dependencies and ignored files; '
       + 'prove_regression is the proof. One check or proof at a time; takes 10 seconds to a few minutes.',
     inputSchema: {
       app: z.string().describe('App name from list_apps'),
-      specs: z.array(z.string().min(1)).optional().describe('Spec files relative to the repository (default: every spec of the app\'s Cypress config)'),
+      specs: z.array(z.string().min(1)).optional().describe('Spec files relative to the repository (default: every spec of the app\'s runner config)'),
     },
   }, async ({ app, specs }, extra) => exclusive('check', extra, (signal, log) => check({ target, app, specs, signal, log })))
 
   server.registerTool('prove_regression', {
     title: 'Prove a regression',
-    description: 'Prove that e2e (Cypress) tests show the change: run them on the base commit without the product change, then twice on the working tree, '
+    description: 'Prove that e2e tests (Cypress or Playwright) show the change: run them on the base commit without the product change, then twice on the working tree, '
       + 'all on the emulated tenant. Verdict "regression": the tests fail on the base in their own body and pass on the change. "observed": the same, '
       + 'but an emulator gap may explain it. "not-proven": they pass on the base, fail only in a hook, or fail or are flaky on the change. '
       + '"inconclusive": a build or run failed. Test files are the files under the e2e root; everything else counts as the product change. '
@@ -193,7 +193,7 @@ export function createServer(target: Target, profile?: Profile): Workbench {
   }, async ({ app, base, specs, tests }, extra) => exclusive('prove_regression', extra, (signal, log) => proveRegression({ target, app, base, specs, tests, signal, log })))
 
   // A client that disconnects kills the server seconds later (the MCP SDK: SIGTERM after 2 s, SIGKILL after 4 s).
-  // Abort, which tells the dev servers and Cypress to stop, discard a proof's worktrees at once, then wait briefly.
+  // Abort, which tells the dev servers and the e2e runner to stop, discard a proof's worktrees at once, then wait briefly.
   const stopRuns = (): Promise<void> => slot.stop(new Error('the workbench stops'), discardActiveProofs)
   return { server, previews, screenshots, stopRuns }
 }

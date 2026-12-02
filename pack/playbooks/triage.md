@@ -9,7 +9,7 @@ Outcomes: `comment`, or `failed`. Triage makes no commits and leaves the checkou
 2. **Find the app.** Map the issue to one of the apps in `profile.json` (`list_apps`). If no app matches, or several do and the issue does not say which, ask in the result.
 3. **Reproduce a bug** on the emulator, with the steps from the issue:
    - Start a preview (`preview_up`) and take screenshots (`screenshot`) of each step and of the reported state.
-   - If the preview does not build, reproduce with a throwaway Cypress spec under the e2e root through `check`, and delete the spec afterwards.
+   - If the preview does not build, reproduce with a throwaway spec for the repository's e2e runner under the e2e root through `check`, and delete the spec afterwards.
    - Try the variations the issue leaves open (data, viewport, sequence of actions), at most five, and note each one.
    - A gap in a screenshot or run means the emulator does not answer a request the app makes. Report the gap instead of "cannot reproduce".
 4. **Find the cause** of a reproduced bug in the code, as far as you can without changing it: the file and line, and why. Do not fix it.

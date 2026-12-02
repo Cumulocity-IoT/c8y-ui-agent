@@ -12,9 +12,9 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, posix, relative, resolve } from 'node:path'
 import { evaluate } from './evaluate'
 import type { Evaluation } from './evaluate'
-import { resolveApp, WorkbenchError } from './target'
+import { e2eConfigFile, resolveApp, WorkbenchError } from './target'
 import type { Target } from './target'
-import { runTests } from './tests'
+import { runTests, testRunner } from './tests'
 import type { TestRun } from './tests'
 import { LogTail } from './util'
 
@@ -45,7 +45,7 @@ export interface RegressionResult extends Evaluation {
   testFiles: string[]
   /** Files that differ from the base outside the tests: the product change, which only the change side gets. */
   productFiles: string[]
-  /** Untracked build output in the checkout (dist/, .angular/): left out on both sides. */
+  /** Untracked build and test output in the checkout (dist/, .angular/, test-results/, …): left out on both sides. */
   ignoredFiles: string[]
   runs: TestRun[]
 }
@@ -88,8 +88,12 @@ async function defaultBase(repo: string): Promise<string> {
   throw new WorkbenchError('no base given, and HEAD has no merge base with origin/HEAD, origin/main or origin/master')
 }
 
-/** What dev servers write next to the sources; untracked files there are build output, not part of the change. */
-export const isBuildOutput = (path: string): boolean => /(^|\/)(dist|\.angular)\//.test(path)
+/**
+ * What dev servers and e2e runs write next to the sources; untracked files there are output, not part of the change:
+ * build output, and the screenshots and reports the UI SDK's runE2e copies into the e2e root after a run.
+ */
+export const isBuildOutput = (path: string): boolean =>
+  /(^|\/)(dist|\.angular|review-screenshots|test-results[^/]*|playwright-report[^/]*|cypress\/(screenshots|videos|downloads))\//.test(path)
 
 /** Every file that differs between `base` and the working tree: committed, staged, unstaged and untracked. */
 export async function changedFiles(repo: string, base: string): Promise<{ changes: Change[], ignored: string[] }> {
@@ -106,7 +110,8 @@ export async function changedFiles(repo: string, base: string): Promise<{ change
 
 /**
  * Whether a changed file belongs to the tests: everything under the e2e root; with the e2e root at the repository
- * root, Cypress folders, specs, configs and cypress.env.json, and the configured Cypress config file.
+ * root, Cypress and Playwright folders, Cypress specs, the runners' configs and cypress.env.json, and the configured
+ * config file.
  */
 export function isTestFile(path: string, e2eRoot = '.', e2eConfig?: string): boolean {
   const root = posix.normalize(e2eRoot.replaceAll('\\', '/')).replace(/\/$/, '')
@@ -117,10 +122,13 @@ export function isTestFile(path: string, e2eRoot = '.', e2eConfig?: string): boo
     if (pattern.test(path))
       return true
   }
-  return /(^|\/)cypress\//.test(path) || /\.cy\.[cm]?[jt]sx?$/.test(path) || /(^|\/)cypress\.(config\.[cm]?[jt]s|env\.json)$/.test(path)
+  return /(^|\/)(cypress|playwright)\//.test(path) || /\.cy\.[cm]?[jt]sx?$/.test(path)
+    || /(^|\/)cypress\.(config\.[cm]?[jt]s|env\.json)$/.test(path) || /(^|\/)playwright(\.[\w-]+)*\.config\.[cm]?[jt]s$/.test(path)
 }
 
-export const isSpec = (path: string): boolean => /\.cy\.[cm]?[jt]sx?$/.test(path)
+/** A spec file of the runner, as its default test match names them: `*.cy.*` for Cypress, `*.spec.*` and `*.test.*` for Playwright. */
+export const isSpec = (path: string, runner: TestRun['runner'] = 'cypress'): boolean =>
+  runner === 'playwright' ? /\.(spec|test)\.[cm]?[jt]sx?$/.test(path) : /\.cy\.[cm]?[jt]sx?$/.test(path)
 
 /** A path given to a tool, relative to the repository, that must stay inside it. */
 export function inside(repo: string, path: string, what: string): string {
@@ -229,7 +237,7 @@ async function discardStaleProofs(repo: string): Promise<void> {
   }
 }
 
-async function installCheckout(checkout: string, target: Target, label: string, signal?: AbortSignal): Promise<TestRun | undefined> {
+async function installCheckout(checkout: string, target: Target, runner: TestRun['runner'], label: string, signal?: AbortSignal): Promise<TestRun | undefined> {
   const log = new LogTail(80)
   try {
     await install(checkout, log.push, signal)
@@ -240,7 +248,7 @@ async function installCheckout(checkout: string, target: Target, label: string, 
   }
   catch (error) {
     signal?.throwIfAborted()
-    return { label, outcome: 'error', tests: [], gaps: [], error: `install failed: ${(error as Error).message}`, log: log.tail() }
+    return { label, runner, outcome: 'error', tests: [], gaps: [], error: `install failed: ${(error as Error).message}`, log: log.tail() }
   }
 }
 
@@ -260,6 +268,7 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
   const e2eRoot = inside(repo, target.e2eRoot ?? '.', 'the e2e root')
   const scoped: Target = { ...target, repo, e2eRoot }
   const app = resolveApp(repo, options.app)
+  const runner = testRunner(scoped, resolve(repo, e2eRoot), e2eConfigFile(scoped, app))
   const baseRef = options.base ?? await defaultBase(repo)
   const base = (await git(repo, 'rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`)).trim()
   const head = (await git(repo, 'rev-parse', 'HEAD')).trim()
@@ -270,7 +279,7 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
   const { changes, ignored } = await changedFiles(repo, base)
   const testFiles = changes.filter(c => isTestFile(c.path, e2eRoot, target.e2eConfig && posix.join(e2eRoot, target.e2eConfig)))
   const productFiles = changes.filter(c => !testFiles.includes(c)).map(c => c.path)
-  const specs = options.specs?.map(spec => inside(repo, spec, 'spec')) ?? testFiles.filter(c => !c.deleted && isSpec(c.path)).map(c => c.path)
+  const specs = options.specs?.map(spec => inside(repo, spec, 'spec')) ?? testFiles.filter(c => !c.deleted && isSpec(c.path, runner)).map(c => c.path)
   if (specs.length === 0)
     throw new WorkbenchError(`no spec files changed since ${base.slice(0, 12)} under ${e2eRoot === '.' ? 'the repository' : e2eRoot}; name them with specs`)
   const dirty = changes.length > 0 && (await git(repo, 'status', '--porcelain')).trim() !== ''
@@ -301,11 +310,11 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
     }
     catch (error) {
       signal?.throwIfAborted()
-      const failed: TestRun = { label: 'checkout', outcome: 'error', tests: [], gaps: [], error: `checkout failed: ${(error as Error).message}` }
+      const failed: TestRun = { label: 'checkout', runner, outcome: 'error', tests: [], gaps: [], error: `checkout failed: ${(error as Error).message}` }
       return { ...result, ...evaluate(failed, [], { specs: [], tests: options.tests }), runs: [failed] }
     }
     log('installing dependencies in both checkouts')
-    const [baseInstall, changeInstall] = await both(installCheckout(checkouts.base, scoped, 'base', signal), installCheckout(checkouts.change, scoped, 'change', signal))
+    const [baseInstall, changeInstall] = await both(installCheckout(checkouts.base, scoped, runner, 'base', signal), installCheckout(checkouts.change, scoped, runner, 'change', signal))
     if (baseInstall || changeInstall) {
       const failed = [baseInstall, changeInstall].filter((r): r is TestRun => r !== undefined)
       return { ...result, ...evaluate(failed[0]!, failed.slice(1), { specs: [], tests: options.tests }), runs: failed }

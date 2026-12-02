@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { detectConfig } from '@cumulocity-iot/ui-sdk'
-import type { ProjectConfigInput } from '@cumulocity-iot/ui-sdk'
+import type { E2eRunner, ProjectConfigInput } from '@cumulocity-iot/ui-sdk'
 
 export type AuthMode = 'open' | 'login'
 
@@ -12,9 +12,11 @@ export interface Target {
   repo: string
   /** World file the emulator serves, absolute or relative to `repo`. Not copied: the base runs use the same file. */
   world: string
-  /** e2e (Cypress) project directory, relative to `repo`: Cypress runs there, and its files count as tests. */
+  /** e2e project directory, relative to `repo`: the runner runs there, and its files count as tests. */
   e2eRoot?: string
-  /** Cypress config file, relative to `e2eRoot`; `{app}` is replaced by the app name. */
+  /** `cypress` or `playwright`; default: the config file's name, else the e2e root's config files (tests.ts testRunner). */
+  e2eRunner?: E2eRunner
+  /** Config file of the runner, relative to `e2eRoot`; `{app}` is replaced by the app name. */
   e2eConfig?: string
   /**
    * The pattern was detected, not configured: an app without its config file uses the e2e root's default config. A
@@ -23,7 +25,7 @@ export interface Target {
   e2eConfigOptional?: boolean
   /** Login mode of the emulator in e2e runs (default `open`). Previews always use `open`. */
   e2eAuth?: AuthMode
-  /** More environment for Cypress; `{devUrl}` and `{mockUrl}` are replaced with the run's URLs. */
+  /** More environment for the runner (and `Cypress.env()`); `{devUrl}` and `{mockUrl}` are replaced with the run's URLs. */
   e2eEnv?: Record<string, string>
   /**
    * Directory for screenshots (default: `c8y-ui-workbench-screenshots` in the temp directory). Keep it out of the
@@ -80,7 +82,7 @@ export function resolveApp(repo: string, name: string): App {
   return { ...app, config: { version: detected.version, contextPath: detected.contextPath, shell: detected.shell, shells: detected.shells } }
 }
 
-/** The Cypress config file for an app, relative to the e2e root. */
+/** The runner's config file for an app, relative to the e2e root. */
 export function e2eConfigFile(target: Target, app: App): string | undefined {
   const file = target.e2eConfig?.replaceAll('{app}', app.name)
   if (file && target.e2eConfigOptional && !existsSync(join(target.repo, target.e2eRoot ?? '.', file)))

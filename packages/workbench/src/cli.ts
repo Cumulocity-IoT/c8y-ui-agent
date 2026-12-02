@@ -28,10 +28,11 @@ Usage:
 Options (default: what the profile says, from .c8y-agent/config.yml or detected):
   --repo <dir>          the repository (default: the working directory)
   --world <file>        world file for the emulator, relative to the repository
-  --e2e-root <dir>      Cypress project directory, relative to the repository
-  --e2e-config <file>   Cypress config file, relative to the e2e root; {app} is replaced by the app name
+  --e2e-root <dir>      e2e project directory (Cypress or Playwright), relative to the repository
+  --e2e-runner <name>   cypress or playwright (default: detected from the config files)
+  --e2e-config <file>   the runner's config file, relative to the e2e root; {app} is replaced by the app name
   --e2e-auth <mode>     emulator login mode in e2e runs: open or login
-  --e2e-env <K=V>       more Cypress environment, repeatable; {devUrl} and {mockUrl} are replaced
+  --e2e-env <K=V>       more environment for the runner, repeatable; {devUrl} and {mockUrl} are replaced
   --screenshots <dir>   directory for screenshots (default: a new private directory in the temp directory)
 `
 
@@ -41,6 +42,7 @@ const { values, positionals } = parseArgs({
     'repo': { type: 'string' },
     'world': { type: 'string' },
     'e2e-root': { type: 'string' },
+    'e2e-runner': { type: 'string' },
     'e2e-config': { type: 'string' },
     'e2e-auth': { type: 'string' },
     'e2e-env': { type: 'string', multiple: true },
@@ -69,6 +71,9 @@ function target(p: Profile = profile()): Target {
   const auth = values['e2e-auth']
   if (auth !== undefined && auth !== 'open' && auth !== 'login')
     throw new WorkbenchError(`--e2e-auth must be open or login, not ${auth}`)
+  const runner = values['e2e-runner']
+  if (runner !== undefined && runner !== 'cypress' && runner !== 'playwright')
+    throw new WorkbenchError(`--e2e-runner must be cypress or playwright, not ${runner}`)
   const env = Object.fromEntries((values['e2e-env'] ?? []).map((pair) => {
     const at = pair.indexOf('=')
     if (at < 1)
@@ -78,6 +83,7 @@ function target(p: Profile = profile()): Target {
   return targetFromProfile(resolve(values.repo ?? '.'), p, {
     world: values.world,
     e2eRoot: values['e2e-root'],
+    e2eRunner: runner as 'cypress' | 'playwright' | undefined,
     e2eConfig: values['e2e-config'],
     e2eAuth: auth as AuthMode | undefined,
     e2eEnv: Object.keys(env).length > 0 ? env : undefined,
@@ -102,7 +108,7 @@ function pixels(option: 'width' | 'height'): number | undefined {
 }
 
 /**
- * Aborts on SIGINT and SIGTERM, so that dev servers, Cypress, worktrees and temp files are cleaned up. Further signals
+ * Aborts on SIGINT and SIGTERM, so that dev servers, the e2e runner, worktrees and temp files are cleaned up. Further signals
  * must not kill the process before that: the dev server runs in its own process group and would outlive it.
  */
 function interruptible(progress: (line: string) => void): AbortSignal {

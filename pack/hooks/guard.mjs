@@ -164,7 +164,7 @@ function bashReason(line) {
     if (sub === 'pull' || sub === 'merge')
       return 'The apply job rejects merge commits, and the run works on its base commit only. Do not pull or merge.'
     if ((sub === 'add' || sub === 'stage') && rest.some(arg => ADD_EVERYTHING.has(arg) || /^-[a-zA-Z]*A[a-zA-Z]*$/.test(arg)))
-      return 'Stage the files of the change by name (git add <file>…). Builds and previews leave output in the checkout that must not be committed.'
+      return 'Stage the files of the change by name (git add <file>…). Builds, previews, and e2e runs leave output in the checkout that must not be committed.'
   }
   return undefined
 }

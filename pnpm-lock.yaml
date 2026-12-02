@@ -22,6 +22,7 @@ catalogs:
 overrides:
   undici@7: ^7.30.1
   body-parser@2: ^2.4.0
+  ws@8: ^8.23.0
 
 importers:
 
@@ -67,8 +68,8 @@ importers:
   packages/workbench:
     dependencies:
       '@cumulocity-iot/ui-sdk':
-        specifier: ^2.3.1
-        version: 2.3.1(@module-federation/vite@1.23.5(typescript@6.0.3)(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(@oxc-angular/vite@0.0.42(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(cypress@14.5.4)
+        specifier: ^5.0.3
+        version: 5.0.3(@module-federation/vite@1.23.5(typescript@6.0.3)(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(@oxc-angular/vite@0.0.42(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(@playwright/test@1.65.1)(axe-core@4.14.1)(cypress@14.5.4)
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.1
         version: 1.32.1(supports-color@8.1.1)(zod@4.6.7)
@@ -82,6 +83,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@playwright/test':
+        specifier: ^1.65.1
+        version: 1.65.1
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
@@ -121,13 +125,15 @@ packages:
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
     engines: {node: '>=0.1.90'}
 
-  '@cumulocity-iot/ui-sdk@2.3.1':
-    resolution: {integrity: sha512-yaG9GG9JE5u62sGunXcUsj46fS2FVd9FSb9xFDD85eFeG+DZD1kMT9kt8K5xkOX3mIg3NKgsEmQa5rtydr/g2Q==, tarball: https://npm.pkg.github.com/download/@cumulocity-iot/ui-sdk/2.3.1/3fc5765fa7238df73a598932a0a2537f59d447d1}
+  '@cumulocity-iot/ui-sdk@5.0.3':
+    resolution: {integrity: sha512-RUrK+oGdOjm0Wpgqjaon+W1hvevp4OoNKIYphRjQoeIqyg9IgdMJaNZwj0mEyMqQZrr4rj/MNbQ4ha+AlXXYwQ==, tarball: https://npm.pkg.github.com/download/@cumulocity-iot/ui-sdk/5.0.3/3931bfd17951ef4506a4b0d65de0ca674818d26f}
     engines: {node: '>=22.13.0'}
     hasBin: true
     peerDependencies:
       '@module-federation/vite': ^1.23.0
       '@oxc-angular/vite': '>=0.0.41 <0.1.0'
+      '@playwright/test': ^1.64.1
+      axe-core: ^4.10.0
       cypress: ^14.5.4
 
   '@cypress/request@3.0.10':
@@ -301,6 +307,11 @@ packages:
 
   '@oxc-project/types@0.155.0':
     resolution: {integrity: sha512-SeE8JPwW1xs1tHeNycjUtUBdhorRa8o4jlvjwk49R7/Z291i+4DQa7JJIgOm/TaYQZx+QrPQbVJ/9c8dMIZN8Q==}
+
+  '@playwright/test@1.65.1':
+    resolution: {integrity: sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   '@pnpm/config.env-replace@1.1.0':
     resolution: {integrity: sha512-htyl8TWnKL7K/ESFa1oW2UB5lVDxuF5DpM7tBi6Hu2LNL3mWkIzNLG6N4zoCUP1lCKNxWy/3iu8mS8MvToGd6w==}
@@ -680,6 +691,10 @@ packages:
 
   aws4@1.13.2:
     resolution: {integrity: sha512-lHe62zvbTB5eEABUVi/AwVh0ZKY9rMMDhmm+eeyuuUQbQ3+J+fONVQOZyj+DdrvD4BY33uYniyRJ4UJIaSKAfw==}
+
+  axe-core@4.14.1:
+    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
+    engines: {node: '>=4'}
 
   base64-js@1.5.1:
     resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
@@ -1473,7 +1488,7 @@ packages:
   isomorphic-ws@5.0.0:
     resolution: {integrity: sha512-muId7Zzn9ywDsyXgTIafTry2sV3nySZeUDe6YedVd1Hvuuep5AsIlqK+XefWpYTyJG5e503F2xIuT2lcU6rCSw==}
     peerDependencies:
-      ws: '*'
+      ws: ^8.23.0
 
   isstream@0.1.2:
     resolution: {integrity: sha512-Yljz7ffyPbrLpLngrMtZ7NduUgVvi6wG9RJ9IUcyCd59YQ911PBJphODUcbOVbqYfxe1wuYf/LJ8PauMRwsM/g==}
@@ -2004,6 +2019,10 @@ packages:
     resolution: {integrity: sha512-C3FsVNH1udSEX48gGX1xfvwTWfsYWj5U+8/uK15BGzIGrKoUpghX8hWZwa/OFnakBiiVNmBvemTJR5mcy7iPcg==}
     engines: {node: '>=4'}
 
+  pixelmatch@7.2.0:
+    resolution: {integrity: sha512-xhcb4yHu9sM/G7foGzoLtXYcC0zHEaOXXjRKhGup0fw78Nf2Tkiapv4EQyMzrbcmQPsllAI7DbFY2UT7PlI9Pg==}
+    hasBin: true
+
   pkce-challenge@5.0.1:
     resolution: {integrity: sha512-wQ0b/W4Fr01qtpHlqSqspcj3EhBvimsdh0KlHhH8HRZnMsEa0ea2fTULOXOS9ccQr3om+GcGRk4e+isrZWV8qQ==}
     engines: {node: '>=16.20.0'}
@@ -2016,6 +2035,20 @@ packages:
     resolution: {integrity: sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==}
     engines: {node: '>=20'}
     hasBin: true
+
+  playwright-core@1.65.1:
+    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.65.1:
+    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  pngjs@7.0.0:
+    resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
+    engines: {node: '>=14.19.0'}
 
   postcss@8.5.31:
     resolution: {integrity: sha512-YUbWYCgErwnMAVkjUnYa+KlMBzGpHwiIt/DE7f0G33AuX2LH9UcTk6KgWxd3zRU+pN3u/C+Xl3EnMLM4Hea7Sg==}
@@ -2700,8 +2733,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.21.3:
-    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2801,13 +2834,17 @@ snapshots:
   '@colors/colors@1.5.0':
     optional: true
 
-  '@cumulocity-iot/ui-sdk@2.3.1(@module-federation/vite@1.23.5(typescript@6.0.3)(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(@oxc-angular/vite@0.0.42(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(cypress@14.5.4)':
+  '@cumulocity-iot/ui-sdk@5.0.3(@module-federation/vite@1.23.5(typescript@6.0.3)(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(@oxc-angular/vite@0.0.42(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1)))(@playwright/test@1.65.1)(axe-core@4.14.1)(cypress@14.5.4)':
     dependencies:
       '@module-federation/vite': 1.23.5(typescript@6.0.3)(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1))
       '@oxc-angular/vite': 0.0.42(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1))
+      '@playwright/test': 1.65.1
+      axe-core: 4.14.1
       citty: 0.2.2
       cypress: 14.5.4
       fflate: 0.8.3
+      pixelmatch: 7.2.0
+      pngjs: 7.0.0
 
   '@cypress/request@3.0.10':
     dependencies:
@@ -2879,10 +2916,10 @@ snapshots:
       '@module-federation/sdk': 2.9.2
       '@module-federation/third-party-dts-extractor': 2.9.2
       adm-zip: 0.6.1
-      isomorphic-ws: 5.0.0(ws@8.21.3)
+      isomorphic-ws: 5.0.0(ws@8.23.0)
       typescript: 6.0.3
       undici: 7.30.1
-      ws: 8.21.3
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -3025,6 +3062,10 @@ snapshots:
       '@oxc-angular/binding-win32-x64-msvc': 0.0.42
 
   '@oxc-project/types@0.155.0': {}
+
+  '@playwright/test@1.65.1':
+    dependencies:
+      playwright: 1.65.1
 
   '@pnpm/config.env-replace@1.1.0': {}
 
@@ -3338,6 +3379,8 @@ snapshots:
   aws-sign2@0.7.0: {}
 
   aws4@1.13.2: {}
+
+  axe-core@4.14.1: {}
 
   base64-js@1.5.1: {}
 
@@ -4162,9 +4205,9 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  isomorphic-ws@5.0.0(ws@8.21.3):
+  isomorphic-ws@5.0.0(ws@8.23.0):
     dependencies:
-      ws: 8.21.3
+      ws: 8.23.0
 
   isstream@0.1.2: {}
 
@@ -4549,6 +4592,10 @@ snapshots:
 
   pify@3.0.0: {}
 
+  pixelmatch@7.2.0:
+    dependencies:
+      pngjs: 7.0.0
+
   pkce-challenge@5.0.1: {}
 
   pkg-conf@2.1.0:
@@ -4557,6 +4604,14 @@ snapshots:
       load-json-file: 4.0.0
 
   playwright-core@1.64.1: {}
+
+  playwright-core@1.65.1: {}
+
+  playwright@1.65.1:
+    dependencies:
+      playwright-core: 1.65.1
+
+  pngjs@7.0.0: {}
 
   postcss@8.5.31:
     dependencies:
@@ -5204,7 +5259,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.21.3: {}
+  ws@8.23.0: {}
 
   xtend@4.0.2: {}
 

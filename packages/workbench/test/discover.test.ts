@@ -85,7 +85,7 @@ describe('discover', () => {
         { name: 'map', dir: 'packages/map', project: 'plugin.map', contextPath: 'map-plugin', commands: { build: 'pnpm run build:plugin.map' }, e2eConfig: 'config/map.config.ts' },
       ],
       commands: { lint: 'pnpm run lint', test: 'pnpm run test' },
-      e2e: { root: 'test', config: 'config/{app}.config.ts', auth: 'login' },
+      e2e: { root: 'test', runner: 'cypress', config: 'config/{app}.config.ts', auth: 'login' },
       world: { file: 'test/mock/world.json', exists: true },
       instructions: ['AGENTS.md'],
       skills: ['.claude/skills/e2e'],
@@ -106,7 +106,7 @@ describe('discover', () => {
       ].join('\n'),
     })
     const profile = discover(dir)
-    expect(profile.e2e).toEqual({ root: 'test', config: 'config/{app}.config.ts', auth: 'open', env: { C8Y_CYPRESS_URL: '{devUrl}' } })
+    expect(profile.e2e).toEqual({ root: 'test', runner: 'cypress', config: 'config/{app}.config.ts', auth: 'open', env: { C8Y_CYPRESS_URL: '{devUrl}' } })
     expect(profile.world).toEqual({ file: 'mock/windy-dev.json', exists: false })
     expect(profile.commands.lint).toBe('pnpm run lint:ci')
     expect(profile.apps[0]!.commands.test).toBe('pnpm run test:kpi:ci')
@@ -125,7 +125,7 @@ describe('discover', () => {
     }
     const dir = repo(files)
     expect(discover(dir, { e2eRoot: 'test' })).toMatchObject({ e2e: { root: 'test', config: 'config/{app}.config.ts', auth: 'login' }, world: { file: 'test/mock/w.json' } })
-    expect(discover(dir, { e2eRoot: 'e2e' }).e2e).toEqual({ root: 'e2e' })
+    expect(discover(dir, { e2eRoot: 'e2e' }).e2e).toEqual({ root: 'e2e', runner: 'cypress' })
     expect(discover(repo({ ...files, '.c8y-agent/config.yml': 'e2e: { root: test }' })).e2e?.auth).toBe('login')
   })
 
@@ -175,7 +175,7 @@ describe('discover', () => {
     const profile = discover(dir)
     expect(profile.packageManager).toEqual({ name: 'npm' })
     expect(profile.apps).toEqual([{ name: dir.split('/').pop(), dir: '', commands: expect.any(Object) }])
-    expect(profile.e2e).toEqual({ root: '.' })
+    expect(profile.e2e).toEqual({ root: '.', runner: 'cypress' })
     expect(profile.unknown).toEqual([expect.stringMatching(/^apps\..+\.contextPath \(no package\.json /), 'world', 'node', 'versions.webSdk', 'versions.angular'])
   })
 
@@ -185,9 +185,27 @@ describe('discover', () => {
       'e2e/cypress.config.ts': '',
       'test/cypress.config.ts': '',
     })
-    expect(discover(dir).unknown).toContain('e2e.root (Cypress projects in e2e, test)')
+    expect(discover(dir).unknown).toContain('e2e.root (e2e projects in e2e, test)')
     const one = repo({ 'angular.json': WORKSPACE['angular.json'], 'test/cypress.config.ts': '', 'test/config/kpi.config.ts': '' })
-    expect(discover(one).e2e).toEqual({ root: 'test' })
+    expect(discover(one).e2e).toEqual({ root: 'test', runner: 'cypress' })
+  })
+
+  it('finds a Playwright project, and takes the runner from config.yml or a config file\'s name', () => {
+    const files = {
+      'angular.json': WORKSPACE['angular.json'],
+      'e2e/playwright.config.ts': '',
+      'e2e/playwright.mock.config.ts': '',
+      'e2e/c8y-ui.json': { world: 'mock/w.json', auth: 'open', version: '1024.16.16' },
+    }
+    expect(discover(repo(files))).toMatchObject({ e2e: { root: 'e2e', runner: 'playwright', auth: 'open' }, world: { file: 'e2e/mock/w.json' } })
+    // Both configs: the SDK's rule runs Cypress; a configured config file of Playwright runs Playwright.
+    const both = { ...files, 'e2e/cypress.config.ts': '' }
+    expect(discover(repo(both)).e2e?.runner).toBe('cypress')
+    expect(discover(repo({ ...both, '.c8y-agent/config.yml': 'e2e: { config: playwright.mock.config.ts }' })).e2e).toMatchObject({ runner: 'playwright', config: 'playwright.mock.config.ts' })
+    const configured = discover(repo({ ...both, '.c8y-agent/config.yml': 'e2e: { runner: playwright }' }))
+    expect(configured.e2e?.runner).toBe('playwright')
+    expect(configured.configured).toEqual(['e2e.runner'])
+    expect(targetFromProfile('/r', configured).e2eRunner).toBe('playwright')
   })
 
   it('applies config.yml\'s e2e settings when no e2e root is settled', () => {
@@ -198,7 +216,7 @@ describe('discover', () => {
     })
     const profile = discover(dir)
     expect(profile.e2e).toEqual({ auth: 'login', env: { C8Y_CYPRESS_URL: '{devUrl}' } })
-    expect(profile.unknown).toContain('e2e.root (Cypress projects in e2e, test)')
+    expect(profile.unknown).toContain('e2e.root (e2e projects in e2e, test)')
     const target = targetFromProfile(dir, profile)
     expect(target).toMatchObject({ e2eAuth: 'login', e2eEnv: { C8Y_CYPRESS_URL: '{devUrl}' } })
     expect(target.e2eRoot).toBeUndefined()
@@ -211,7 +229,7 @@ describe('discover', () => {
       'cypress.config.ts': '',
       'vite.config.ts': '',
     })
-    expect(discover(dir).e2e).toEqual({ root: '.' })
+    expect(discover(dir).e2e).toEqual({ root: '.', runner: 'cypress' })
   })
 
   it('keeps auth and world of a c8y-ui.json whose Web SDK version the SDK cannot settle', () => {
@@ -221,7 +239,7 @@ describe('discover', () => {
       'test/c8y-ui.json': { auth: 'login', version: 'auto', world: 'mock/world.json' },
     })
     const profile = discover(dir)
-    expect(profile.e2e).toEqual({ root: 'test', auth: 'login' })
+    expect(profile.e2e).toEqual({ root: 'test', runner: 'cypress', auth: 'login' })
     expect(profile.world).toEqual({ file: 'test/mock/world.json', exists: false })
   })
 })
@@ -245,11 +263,12 @@ describe('targetFromProfile', () => {
   it('takes explicit settings over the profile, and adds up the environment', () => {
     const dir = repo({ ...WORKSPACE, '.c8y-agent/config.yml': 'e2e: { env: { A: "1", B: "2" } }' })
     const profile = discover(dir)
-    expect(targetFromProfile(dir, profile)).toEqual({ repo: dir, world: 'test/mock/world.json', e2eRoot: 'test', e2eConfig: 'config/{app}.config.ts', e2eConfigOptional: true, e2eAuth: 'login', e2eEnv: { A: '1', B: '2' } })
+    expect(targetFromProfile(dir, profile)).toEqual({ repo: dir, world: 'test/mock/world.json', e2eRoot: 'test', e2eRunner: 'cypress', e2eConfig: 'config/{app}.config.ts', e2eConfigOptional: true, e2eAuth: 'login', e2eEnv: { A: '1', B: '2' } })
     expect(targetFromProfile(dir, profile, { world: 'other.json', e2eAuth: 'open', e2eConfig: undefined, e2eEnv: { B: '3' } })).toEqual({
       repo: dir,
       world: 'other.json',
       e2eRoot: 'test',
+      e2eRunner: 'cypress',
       e2eConfig: 'config/{app}.config.ts',
       e2eConfigOptional: true,
       e2eAuth: 'open',

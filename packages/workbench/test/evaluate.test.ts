@@ -13,7 +13,7 @@ const test = (title: string, result: Partial<TestResult> = {}): TestResult =>
 const failed = (title: string, result: Partial<TestResult> = {}): TestResult =>
   test(title, { state: 'failed', failedIn: 'test', error: 'expected', ...result })
 const run = (label: string, tests: TestResult[], extra: Partial<TestRun> = {}): TestRun =>
-  ({ label, outcome: 'completed', exitCode: tests.some(t => t.state === 'failed') ? 1 : 0, tests, gaps: [], ...extra })
+  ({ label, runner: 'cypress', outcome: 'completed', exitCode: tests.some(t => t.state === 'failed') ? 1 : 0, tests, gaps: [], ...extra })
 const gap = (extra: Partial<GapRecord> = {}): GapRecord =>
   ({ kind: 'unknown-endpoint', method: 'GET', path: '/x', status: 404, count: 1, firstAt: 0, lastAt: 0, expected: false, ...extra })
 
@@ -130,10 +130,19 @@ describe('evaluate', () => {
     expect(result.verdict).toBe('not-proven')
     expect(result.reasons).toEqual([
       `${other}: no test results in change 1 (the spec did not load, or has no tests)`,
-      'change 1: Cypress reported 1 failures, but only 0 failed tests',
+      'change 1: Cypress counted 1 failure(s) without a failed test: a spec did not load or ended early (see log)',
       `${other}: no test results in change 2 (the spec did not load, or has no tests)`,
-      'change 2: Cypress reported 1 failures, but only 0 failed tests',
+      'change 2: Cypress counted 1 failure(s) without a failed test: a spec did not load or ended early (see log)',
     ])
+  })
+
+  it('takes Playwright\'s exit code as one failure, whatever the number of failed tests', () => {
+    const playwright = (label: string, tests: TestResult[], exitCode: number): TestRun => run(label, tests, { runner: 'playwright', exitCode })
+    const base = playwright('base', [failed('shows the fix'), failed('still works')], 1)
+    expect(evaluate(base, [playwright('change 1', passing, 0), playwright('change 2', passing, 0)], O).verdict).toBe('regression')
+    expect(evaluate(base, [playwright('change 1', passing, 1)], O).reasons).toContain('change 1: Playwright exited with code 1 without a failed test: a spec did not load or the run ended early (see log)')
+    const two = [failed('shows the fix'), failed('still works')]
+    expect(evaluate(base, [playwright('change 1', two, 1)], O).reasons.some(reason => reason.includes('without a failed test'))).toBe(false)
   })
 
   it('reports a named test that did not run once', () => {

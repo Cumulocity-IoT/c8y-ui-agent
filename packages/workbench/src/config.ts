@@ -18,6 +18,7 @@ const schema = z.object({
   }).optional(),
   e2e: z.strictObject({
     root: z.string().min(1).optional(),
+    runner: z.enum(['cypress', 'playwright']).optional(),
     config: z.string().min(1).optional(),
     auth: z.enum(['open', 'login']).optional(),
     env: z.record(z.string().regex(/^[A-Za-z_]\w*$/), z.string()).optional(),

@@ -1,6 +1,7 @@
 // The rules of prove_regression, as a pure function of the runs: which tests prove the change, and what limits the
 // evidence. See docs/prove-regression.md.
 import type { GapRecord } from '@cumulocity-iot/ui-sdk'
+import { unexplainedFailures } from './tests'
 import type { TestResult, TestRun } from './tests'
 
 /**
@@ -60,15 +61,15 @@ export function evaluate(base: TestRun, changes: TestRun[], options: EvaluateOpt
   if (reasons.length > 0)
     return { verdict: 'inconclusive', reasons, proving: [], tests: [], gaps: [] }
 
-  // A spec that does not load (a missing import) reports no tests, and Cypress' exit code counts it as a failure.
+  // A spec that does not load (a missing import) reports no tests, and the runner's exit code counts it as a failure.
   for (const run of changes) {
     for (const spec of options.specs) {
       if (!run.tests.some(t => t.spec === spec))
         reasons.push(`${spec}: no test results in ${run.label} (the spec did not load, or has no tests)`)
     }
-    const failed = run.tests.filter(t => t.state === 'failed').length
-    if (run.exitCode !== undefined && run.exitCode > failed)
-      reasons.push(`${run.label}: Cypress reported ${run.exitCode} failures, but only ${failed} failed tests`)
+    const { message } = unexplainedFailures(run)
+    if (message)
+      reasons.push(`${run.label}: ${message}`)
   }
 
   // The tests of the change define what was run; the base may lack a test that the change adds to an existing spec.

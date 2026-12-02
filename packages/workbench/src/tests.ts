@@ -1,18 +1,23 @@
-// One e2e run of an app in a checkout: the emulated tenant, the app's dev server (`ng serve`) and Cypress, through the
-// Cumulocity UI SDK (runE2e), with every test's outcome as data (reporter/index.cjs) and the emulator's gaps.
+// One e2e run of an app in a checkout: the emulated tenant, the app's dev server (`ng serve`) and the test runner
+// (Cypress or Playwright), through the Cumulocity UI SDK (runE2e), with every test's outcome as data (reporter/) and
+// the emulator's gaps.
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runE2e } from '@cumulocity-iot/ui-sdk'
-import type { GapRecord } from '@cumulocity-iot/ui-sdk'
+import { e2eRunner, runE2e } from '@cumulocity-iot/ui-sdk'
+import type { E2eRunner, GapRecord } from '@cumulocity-iot/ui-sdk'
+import { run as runCommand } from './regression'
 import { e2eConfigFile, worldFile } from './target'
 import type { App, Target } from './target'
 import { errorMessage, freePort, LogTail } from './util'
 
 /** The same relative path from src/ (tests) and dist/ (the package). */
 export const REPORTER = fileURLToPath(new URL('../reporter/index.cjs', import.meta.url))
+export const PLAYWRIGHT_REPORTER = fileURLToPath(new URL('../reporter/playwright.cjs', import.meta.url))
+
+export const RUNNER_NAMES: Record<E2eRunner, string> = { cypress: 'Cypress', playwright: 'Playwright' }
 
 /**
  * How Angular dev servers report a failed build. `ng serve` keeps running after one, so the run would otherwise wait
@@ -27,7 +32,7 @@ export interface TestResult {
   spec: string
   title: string[]
   state: 'passed' | 'failed' | 'pending' | 'skipped'
-  /** Where it failed: its own body, or a hook (also its own beforeEach and afterEach, as Cypress reports them). */
+  /** Where it failed: its own body, or a hook (also its own beforeEach and afterEach; with Playwright, a fixture's setup). */
   failedIn?: 'test' | 'hook'
   /** The failed hook: `before each`, `before all`, `after each`, `after all`. */
   hook?: string
@@ -38,15 +43,32 @@ export interface TestResult {
 
 export interface TestRun {
   label: string
-  /** `completed`: Cypress ran (see exitCode and tests). `build-failed`: the app did not build. `error`: anything else. */
+  runner: E2eRunner
+  /** `completed`: the runner ran (see exitCode and tests). `build-failed`: the app did not build. `error`: anything else. */
   outcome: 'completed' | 'build-failed' | 'error'
   exitCode?: number
   tests: TestResult[]
   /** The requests the emulator could not answer as a tenant would (`expected: false` are its shortcomings). */
   gaps: GapRecord[]
   error?: string
-  /** The last lines of the dev server's and Cypress' output, when the run did not pass. */
+  /** The last lines of the dev server's and the runner's output, when the run did not pass. */
   log?: string[]
+}
+
+/**
+ * A completed run's failures that no failed test explains: a spec that did not load or a run that ended early. Cypress'
+ * exit code counts failures, a spec that does not load as one; Playwright's is 1 for any failure.
+ */
+export function unexplainedFailures(run: TestRun): { count: number, message?: string } {
+  const failed = run.tests.filter(test => test.state === 'failed').length
+  const code = run.exitCode ?? 0
+  if (run.runner === 'playwright') {
+    return code !== 0 && failed === 0
+      ? { count: 1, message: `Playwright exited with code ${code} without a failed test: a spec did not load or the run ended early (see log)` }
+      : { count: 0 }
+  }
+  const count = code - failed
+  return count > 0 ? { count, message: `Cypress counted ${count} failure(s) without a failed test: a spec did not load or ended early (see log)` } : { count: 0 }
 }
 
 export interface RunTestsOptions {
@@ -64,7 +86,7 @@ export function testId(spec: string, title: string[]): string {
   return [spec, ...title].join(' › ')
 }
 
-/** The reporter's lines; a run that Cypress ended early leaves fewer, or none. */
+/** The reporter's lines; a run that ended early leaves fewer, or none. */
 export function readResults(file: string): TestResult[] {
   if (!existsSync(file))
     return []
@@ -78,9 +100,69 @@ function substitute(env: Record<string, string> | undefined, values: Record<stri
   return Object.fromEntries(Object.entries(env ?? {}).map(([key, value]) => [key, value.replace(/\{(\w+)\}/g, (match, name: string) => values[name] ?? match)]))
 }
 
+/**
+ * The runner of an app's e2e run: configured, else the one its config file names (`playwright.mock.config.ts`), else the
+ * one the e2e root is set up for (the SDK's rule: Playwright with a playwright.config.* and no cypress.config.*).
+ */
+export function testRunner(target: Target, e2eRoot: string, configFile: string | undefined): E2eRunner {
+  if (target.e2eRunner)
+    return target.e2eRunner
+  const named = configFile && basename(configFile).split('.')
+  if (named?.includes('playwright') && !named.includes('cypress'))
+    return 'playwright'
+  if (named?.includes('cypress') && !named.includes('playwright'))
+    return 'cypress'
+  return e2eRunner(e2eRoot)
+}
+
+/**
+ * runE2e passes one spec argument. Cypress takes a comma-separated list; Playwright a regular expression on the test
+ * file's absolute path, which `/…/` keeps from being read as a substring with flags.
+ */
+export function specArgument(runner: E2eRunner, specs: string[]): string | undefined {
+  if (specs.length === 0)
+    return undefined
+  if (runner === 'cypress')
+    return specs.join(',')
+  const escape = (spec: string): string => spec.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+  return `/(?:^|\\/)(?:${specs.map(escape).join('|')})$/`
+}
+
+/**
+ * Playwright installs no browser with the package: its Chromium, once per e2e root and workbench process. The
+ * repository's own Playwright, so the browser build matches it.
+ */
+const browsers = new Map<string, Promise<void>>()
+export function ensurePlaywrightBrowser(e2eRoot: string, log: (line: string) => void, signal?: AbortSignal): Promise<void> {
+  let installed = browsers.get(e2eRoot)
+  if (!installed) {
+    installed = runCommand('pnpm', ['exec', 'playwright', 'install', 'chromium'], e2eRoot, log, signal).then(() => {})
+    installed.catch(() => browsers.delete(e2eRoot))
+    browsers.set(e2eRoot, installed)
+  }
+  return installed
+}
+
+const PLAYWRIGHT_CONFIGS = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(ext => `playwright.config.${ext}`)
+
+/**
+ * The config file runE2e passes on. `pnpm exec` runs the runner in the nearest directory with a package.json, which
+ * is not the e2e root when the root has none: Playwright would then find no config. Its config therefore goes as an
+ * absolute path, the root's default one too; Cypress' as given, relative to the e2e root.
+ */
+export function runnerConfigFile(runner: E2eRunner, e2eRoot: string, configFile: string | undefined): string | undefined {
+  if (runner !== 'playwright')
+    return configFile
+  const file = configFile ?? PLAYWRIGHT_CONFIGS.find(name => existsSync(join(e2eRoot, name)))
+  return file && resolve(e2eRoot, file)
+}
+
 export async function runTests(options: RunTestsOptions): Promise<TestRun> {
   const { target, app, checkout, label } = options
   const e2eRoot = resolve(checkout, target.e2eRoot ?? '.')
+  const configFile = e2eConfigFile(target, app)
+  const runner = testRunner(target, e2eRoot, configFile)
+  const name = RUNNER_NAMES[runner]
   const dir = await mkdtemp(join(tmpdir(), 'c8y-ui-workbench-'))
   const results = join(dir, 'results.jsonl')
   const log = new LogTail(400)
@@ -100,41 +182,52 @@ export async function runTests(options: RunTestsOptions): Promise<TestRun> {
       build.abort(new Error('build failed'))
     }
   }
+  // Ends when the app is served or the run is over: `ended`, not `served`, which a pending request would overwrite.
+  let ended = false
   const watchServed = (async () => {
-    while (!served && !signal.aborted) {
-      served = await fetch(`${urls.devUrl}/apps/${app.config.contextPath}/cumulocity.json`).then(r => r.ok, () => false)
-      await new Promise(r => setTimeout(r, 1000))
+    while (!served && !ended && !signal.aborted) {
+      const ok = await fetch(`${urls.devUrl}/apps/${app.config.contextPath}/cumulocity.json`, { signal: AbortSignal.timeout(5000) }).then(r => r.ok, () => false)
+      served ||= ok
+      if (!served && !ended)
+        await new Promise(r => setTimeout(r, 1000))
     }
   })()
 
   try {
+    if (runner === 'playwright')
+      await ensurePlaywrightBrowser(e2eRoot, log.push, signal)
     const result = await runE2e({
       root: e2eRoot,
+      runner,
       project: app.project,
-      configFile: e2eConfigFile(target, app),
+      configFile: runnerConfigFile(runner, e2eRoot, configFile),
       contextPath: app.config.contextPath,
       config: app.config,
       world: worldFile(target),
       auth: target.e2eAuth ?? 'open',
       port,
       devPort,
-      spec: options.specs.map(spec => relative(e2eRoot, resolve(checkout, spec))).join(','),
-      env: { ...substitute(target.e2eEnv, urls), CYPRESS_REPORTER: REPORTER, C8Y_WORKBENCH_RESULTS: results },
+      spec: specArgument(runner, options.specs.map(spec => relative(e2eRoot, resolve(checkout, spec)))),
+      env: {
+        ...substitute(target.e2eEnv, urls),
+        ...(runner === 'playwright' ? { PW_TEST_REPORTER: PLAYWRIGHT_REPORTER, C8Y_WORKBENCH_E2E_ROOT: e2eRoot } : { CYPRESS_REPORTER: REPORTER }),
+        C8Y_WORKBENCH_RESULTS: results,
+      },
       output,
       log: log.push,
       signal,
     })
     const tests = readResults(results)
     if (tests.length === 0)
-      return { label, outcome: 'error', exitCode: result.exitCode, tests, gaps: result.gaps, error: 'Cypress reported no tests: check the spec paths and the Cypress config', log: log.tail(80) }
-    return { label, outcome: 'completed', exitCode: result.exitCode, tests, gaps: result.gaps, ...(result.exitCode === 0 ? {} : { log: log.tail(80) }) }
+      return { label, runner, outcome: 'error', exitCode: result.exitCode, tests, gaps: result.gaps, error: `${name} reported no tests: check the spec paths and the ${name} config`, log: log.tail(80) }
+    return { label, runner, outcome: 'completed', exitCode: result.exitCode, tests, gaps: result.gaps, ...(result.exitCode === 0 ? {} : { log: log.tail(80) }) }
   }
   catch (error) {
     options.signal?.throwIfAborted()
-    return { label, outcome: buildError ? 'build-failed' : 'error', tests: [], gaps: [], error: buildError ?? errorMessage(error), log: log.tail(80) }
+    return { label, runner, outcome: buildError ? 'build-failed' : 'error', tests: [], gaps: [], error: buildError ?? errorMessage(error), log: log.tail(80) }
   }
   finally {
-    served = true
+    ended = true
     await watchServed
     await rm(dir, { recursive: true, force: true })
   }
