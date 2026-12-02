@@ -32,7 +32,7 @@ The run directory holds:
 
 ## Roles
 
-You orchestrate. You do not change product code or tests yourself. To reproduce an issue, you may write a throwaway Cypress spec under the e2e root and run it with `check`; delete it before you write the result, or give it to the developer as the start of the regression test.
+You orchestrate. You do not change product code or tests yourself. To reproduce an issue, you may write a throwaway spec for the repository's e2e runner (`e2e.runner` of the profile: Cypress or Playwright) under the e2e root and run it with `check`; delete it before you write the result, or give it to the developer as the start of the regression test.
 
 - **`c8y-ui-agent:developer`** changes code and tests and commits. Give it a brief: the issue in your words, the app, how to reproduce, the acceptance criteria, and the findings of earlier rounds. It does not see the issue thread.
 - **`c8y-ui-agent:verifier`** checks a change against the acceptance criteria. Give it the base commit, the acceptance criteria, and the evidence (the `prove_regression` verdict and its counts). Never give it the developer's reasoning or report.
@@ -55,7 +55,7 @@ An emulator gap is not a bug of the app: when a reproduction or a test hits a re
 
 ## Commits
 
-- Commit only the files of the change, by name: `git add <file>…`. Builds and previews leave output in the checkout (`dist/`); it is not your change: leave it, never commit it, and never use `git add -A` or `git add .`.
+- Commit only the files of the change, by name: `git add <file>…`. Builds, previews, and e2e runs leave output in the checkout (`dist/`, `test-results/`, `review-screenshots/`, `cypress/screenshots/`); it is not your change: leave it, never commit it, and never use `git add -A` or `git add .`.
 - Conventional commit messages that name the issue: `fix(<app>): <summary> (#<number>)`.
 - No merge commits; do not rebase onto other branches.
 - Do not change `.github/`, `.claude/`, `.c8y-agent/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.npmrc`, lockfiles without their `package.json`, or the paths in `protect` of `.c8y-agent/config.yml`. The apply job rejects the whole result if you do.

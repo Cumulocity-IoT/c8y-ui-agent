@@ -182,3 +182,25 @@ Rejected:
 - An App token in the context job, as the specification has it: the job token reads the thread as well, and keeps the App's key out of one more job.
 
 Decided on 2026-11-13.
+
+## D20: The workbench follows the UI SDK to 5 and runs Playwright tests through runE2e
+
+The workbench moves from UI SDK 2.3 to 5.0. Its calls (`detectConfig`, `readConfig`, `startDev`, `runE2e`, `GapRecord`, `isExpectedMiss`) kept their signatures. What changed for it:
+
+- **Playwright as the e2e runner** (SDK 2.6, for apps on Web SDK 1025 and later; `c8y-ui create` sets it up). The workbench takes the runner as discovery sees it (`e2e.runner`: the config file's name, else the SDK's `e2eRunner` rule for the e2e root), passes it to `runE2e`, and reads results from its own Playwright reporter (`reporter/playwright.cjs`), in the format of the Cypress reporter, written at the end of the run from each test's last attempt (Playwright retries tests that passed, in a serial group after a failure), so `check`, `prove_regression` and their rules stay one code path. Playwright's exit code is 1 for any number of failures, not a count as Cypress' is: the rule "failures without a failed test" reads it per runner.
+- **The reporter through `PW_TEST_REPORTER`.** `runE2e` passes neither reporter arguments nor more CLI arguments to the runner, and a Playwright config cannot be wrapped from outside without moving its `testDir`. Playwright adds the reporter named in `PW_TEST_REPORTER` to the config's reporters (verified in 1.64 and 1.65, the versions the SDK's peer range admits). The variable is not documented: the workbench's test runs the reporter in a real Playwright process, so a Playwright update in this repository that drops it fails CI. A repository on a Playwright without it gets `inconclusive` with "Playwright reported no tests". If that happens, a `reporter` option of `runE2e` in the SDK is the fix.
+- **Playwright's config as an absolute path.** `runE2e` starts the runner with `pnpm exec`, which runs it in the nearest directory with a `package.json`: in an e2e root without one, Playwright found no config, ran with its defaults, and the SDK fixture's login failed. The SDK could pass `--config` itself; until then the workbench does.
+- **The browser.** Playwright installs no browser with its package. The workbench runs `pnpm exec playwright install chromium` in the e2e root before its first Playwright run in a process: the repository's Playwright version, so the browser build matches. A proof's worktrees are new e2e roots, so each proof runs it twice; with the browser in Playwright's cache, that is a check, not a download.
+- **Run output in the checkout.** `runE2e` copies a run's screenshots and reports into the e2e root (`review-screenshots/`, `test-results/`, `cypress/screenshots/`) after the run. `prove_regression` treats such untracked files as output, like `dist/`, and the pack tells the agent not to commit them.
+- **Previews** serve an Angular project with `startDev`'s `project` option (SDK 2.5) in the Angular workspace, instead of adding the workspace's `node_modules/.bin` to the workbench's `PATH`.
+
+Checked on 2026-12-02 against `cumulocity-ui-toolkit` (Web SDK 1024.21): a Cypress `check` and a preview screenshot; and, with a Playwright project added to a local clone, a `check` and a `prove_regression` that found the regression.
+
+Not used yet: frozen runs (`frozen`, a fixed clock for equal screenshots; needs `now` in the world), the selectors file and component drivers, the accessibility scan, and the review lint. They are the repository's tools: the agent uses them when the repository's instructions or skills name them.
+
+Rejected:
+
+- A config file that imports the repository's Playwright config and adds the reporter: Playwright resolves `testDir` and other paths relative to the config file, so the wrapper would have to rewrite them, for every project.
+- Waiting for a `reporter` option in the SDK: the workbench would not run Playwright tests until the SDK and the workbench are both released.
+
+Decided on 2026-12-02.

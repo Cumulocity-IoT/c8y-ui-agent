@@ -19,7 +19,7 @@ function gap(path: string, expected: boolean): GapRecord {
 
 function run(tests: TestResult[], extra: Partial<TestRun> = {}): TestRun {
   const failed = tests.filter(t => t.state === 'failed').length
-  return { label: 'check', outcome: 'completed', exitCode: failed, tests, gaps: [], log: ['last line'], ...extra }
+  return { label: 'check', runner: 'cypress', outcome: 'completed', exitCode: failed, tests, gaps: [], log: ['last line'], ...extra }
 }
 
 describe('checkResult', () => {
@@ -48,13 +48,16 @@ describe('checkResult', () => {
     expect(result.status).toBe('failed')
     expect(result.failures).toEqual([])
     expect(result.error).toContain('1 failure(s) without a failed test')
+    // Playwright exits with 1 for any number of failures.
+    expect(checkResult('kpi', [], run([test('shows', 'failed', { failedIn: 'test' }), test('also', 'failed', { failedIn: 'test' })], { runner: 'playwright', exitCode: 1 })).error).toBeUndefined()
+    expect(checkResult('kpi', [], run([test('shows', 'passed')], { runner: 'playwright', exitCode: 1 }))).toMatchObject({ status: 'failed', runner: 'playwright', error: expect.stringContaining('Playwright exited with code 1 without a failed test') })
   })
 
   it('fails when a named spec reports no tests', () => {
     const other = 'cypress/e2e/other.cy.ts'
     const result = checkResult('kpi', [SPEC, other], run([test('shows', 'passed')]))
     expect(result.status).toBe('failed')
-    expect(result.error).toBe(`${other}: no test results (the spec did not load, does not match the Cypress config's specPattern, or has no tests)`)
+    expect(result.error).toBe(`${other}: no test results (the spec did not load, does not match the Cypress config's test files, or has no tests)`)
   })
 
   it('matches named specs relative to the e2e root', () => {
@@ -78,9 +81,9 @@ describe('checkResult', () => {
   })
 
   it('passes build failures and errors through', () => {
-    expect(checkResult('kpi', [], { label: 'check', outcome: 'build-failed', tests: [], gaps: [], error: 'Failed to compile', log: ['x'] }))
+    expect(checkResult('kpi', [], { label: 'check', runner: 'cypress', outcome: 'build-failed', tests: [], gaps: [], error: 'Failed to compile', log: ['x'] }))
       .toMatchObject({ status: 'build-failed', error: 'Failed to compile', log: ['x'] })
-    expect(checkResult('kpi', [], { label: 'check', outcome: 'error', exitCode: 0, tests: [], gaps: [], error: 'Cypress reported no tests' }))
+    expect(checkResult('kpi', [], { label: 'check', runner: 'cypress', outcome: 'error', exitCode: 0, tests: [], gaps: [], error: 'Cypress reported no tests' }))
       .toMatchObject({ status: 'error', error: 'Cypress reported no tests' })
   })
 

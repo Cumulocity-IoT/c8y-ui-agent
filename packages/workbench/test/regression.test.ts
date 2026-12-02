@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { changedFiles, discard, isSpec, isTestFile, prepareCheckout, proveRegression } from '../src/regression'
+import { changedFiles, discard, isBuildOutput, isSpec, isTestFile, prepareCheckout, proveRegression } from '../src/regression'
 
 let repo: string
 let base: string
@@ -188,9 +188,31 @@ describe('test files', () => {
     expect(isTestFile('src/app.ts')).toBe(false)
   })
 
-  it('specs are Cypress spec files', () => {
+  it('are Playwright folders and configs with the e2e root at the repository root, not unit tests', () => {
+    expect(isTestFile('playwright/app.spec.ts')).toBe(true)
+    expect(isTestFile('playwright/selectors.ts')).toBe(true)
+    expect(isTestFile('playwright.config.ts')).toBe(true)
+    expect(isTestFile('playwright.mock.config.mts')).toBe(true)
+    expect(isTestFile('src/app/app.component.spec.ts')).toBe(false)
+    expect(isTestFile('.playwright/cli.config.json')).toBe(false)
+  })
+
+  it('specs are the runner\'s spec files', () => {
     expect(isSpec('test/cypress/e2e/a.cy.ts')).toBe(true)
     expect(isSpec('test/cypress/e2e/a.cy.mjs')).toBe(true)
     expect(isSpec('test/config/a.config.ts')).toBe(false)
+    expect(isSpec('e2e/tests/a.spec.ts')).toBe(false)
+    expect(isSpec('e2e/tests/a.spec.ts', 'playwright')).toBe(true)
+    expect(isSpec('e2e/tests/a.test.mjs', 'playwright')).toBe(true)
+    expect(isSpec('e2e/tests/auth.setup.ts', 'playwright')).toBe(false)
+    expect(isSpec('e2e/cypress/e2e/a.cy.ts', 'playwright')).toBe(false)
+  })
+
+  it('leave out build output and what e2e runs copy into the checkout', () => {
+    for (const path of ['dist/a.js', 'packages/kpi/.angular/cache/x', 'test/review-screenshots/a.png', 'e2e/test-results/a/trace.zip',
+      'e2e/test-results-widgets/x.png', 'playwright-report/index.html', 'test/cypress/screenshots/a.png', 'cypress/videos/a.mp4'])
+      expect(isBuildOutput(path), path).toBe(true)
+    for (const path of ['src/dist.ts', 'test/cypress/e2e/screenshots.cy.ts', 'docs/test-results.md', 'src/review-screenshots.ts'])
+      expect(isBuildOutput(path), path).toBe(false)
   })
 })

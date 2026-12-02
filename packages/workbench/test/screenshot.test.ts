@@ -123,7 +123,8 @@ describe('Screenshots', () => {
     expect(Number(gapsSince)).toBeGreaterThanOrEqual(started)
     // Spinner, box and the block that follows the transition.
     expect(size(shot.file)).toEqual([800, 1060])
-  }, 30_000)
+    // The first test starts Chromium: 30 s were too few on a fresh runner image (Release run of 2026-11-30).
+  }, 60_000)
 
   it('captures the viewport', async () => {
     const shot = await screenshots.take({ url: `${url}/app/index.html`, width: 800, height: 600, file: join(dir, 'viewport.png') })

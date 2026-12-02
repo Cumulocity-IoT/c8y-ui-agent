@@ -7,13 +7,13 @@ import type { GapRecord } from '@cumulocity-iot/ui-sdk'
 import { inside } from './regression'
 import { resolveApp, WorkbenchError } from './target'
 import type { Target } from './target'
-import { runTests } from './tests'
+import { RUNNER_NAMES, runTests, unexplainedFailures } from './tests'
 import type { TestResult, TestRun } from './tests'
 
 export interface CheckOptions {
   target: Target
   app: string
-  /** Spec files, relative to the repository (default: every spec of the app's Cypress config). */
+  /** Spec files, relative to the repository (default: every spec of the app's runner config). */
   specs?: string[]
   signal?: AbortSignal
   /** Progress messages. */
@@ -22,12 +22,15 @@ export interface CheckOptions {
 
 export interface CheckResult {
   app: string
-  /** The specs given; empty: every spec of the app's Cypress config. */
+  /** The specs given; empty: every spec of the app's runner config. */
   specs: string[]
+  /** The e2e runner: `cypress` or `playwright`. */
+  runner: TestRun['runner']
   /**
-   * `passed`: every test passed or is pending, at least one passed, and Cypress' exit code is 0. `failed`: a test
-   * failed or was skipped after a failed hook, a named spec reported no tests, or Cypress counted failures without a
-   * test. `build-failed`: the app did not build. `error`: Cypress did not run, reported no tests, or every test is pending.
+   * `passed`: every test passed or is pending, at least one passed, and the runner's exit code is 0. `failed`: a test
+   * failed or was skipped after a failed hook, a named spec reported no tests, or the runner failed without a failed
+   * test. `build-failed`: the app did not build. `error`: the runner did not run, reported no tests, or every test is
+   * pending.
    */
   status: 'passed' | 'failed' | 'build-failed' | 'error'
   counts: Record<TestResult['state'], number>
@@ -40,7 +43,7 @@ export interface CheckResult {
   /** Requests the emulator could not answer as a tenant would, except those a fresh tenant misses too. */
   gaps: GapRecord[]
   error?: string
-  /** The last lines of the dev server's and Cypress' output, when the check did not pass. */
+  /** The last lines of the dev server's and the runner's output, when the check did not pass. */
   log?: string[]
 }
 
@@ -53,15 +56,14 @@ export function checkResult(app: string, specs: string[], run: TestRun, e2eRoot 
   for (const test of run.tests)
     counts[test.state]++
   const failures = run.tests.filter(test => test.state === 'failed' || test.state === 'skipped')
-  // A named spec without tests: it did not load, does not match the Cypress config's specPattern, or has none.
+  // A named spec without tests: it did not load, does not match the runner config's test files, or has none.
   const silent = specs.filter(spec => !run.tests.some(test => test.spec === posix.relative(e2eRoot === '.' ? '' : e2eRoot, spec)))
-  // Cypress' exit code counts failed tests; a spec that does not load or ends early counts as one, without a test.
-  const unexplained = run.outcome === 'completed' ? (run.exitCode ?? 0) - failures.filter(test => test.state === 'failed').length : 0
+  const { count: unexplained, message } = run.outcome === 'completed' ? unexplainedFailures(run) : { count: 0, message: undefined }
   const problems = run.outcome !== 'completed'
     ? []
     : [
-        ...silent.map(spec => `${spec}: no test results (the spec did not load, does not match the Cypress config's specPattern, or has no tests)`),
-        ...unexplained > 0 ? [`Cypress counted ${unexplained} failure(s) without a failed test: a spec did not load or ended early (see log)`] : [],
+        ...silent.map(spec => `${spec}: no test results (the spec did not load, does not match the ${RUNNER_NAMES[run.runner]} config's test files, or has no tests)`),
+        ...message ? [message] : [],
         ...counts.passed === 0 && failures.length === 0 && run.tests.length > 0 ? [`no test ran: all ${counts.pending} tests are pending`] : [],
       ]
   const status = run.outcome !== 'completed'
@@ -73,6 +75,7 @@ export function checkResult(app: string, specs: string[], run: TestRun, e2eRoot 
   return {
     app,
     specs,
+    runner: run.runner,
     status,
     counts,
     retried: run.tests.filter(test => test.state === 'passed' && (test.attempts ?? 1) > 1).map(test => test.id),
@@ -94,7 +97,7 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   })
   const e2eRoot = inside(target.repo, target.e2eRoot ?? '.', 'the e2e root')
   const app = resolveApp(target.repo, options.app)
-  log(`${app.name}: running ${specs.length > 0 ? `${specs.length} spec(s)` : 'every spec of the Cypress config'}`)
+  log(`${app.name}: running ${specs.length > 0 ? `${specs.length} spec(s)` : 'every spec of the runner config'}`)
   const run = await runTests({ target, app, checkout: target.repo, specs, label: 'check', signal: options.signal })
   const result = checkResult(app.name, specs, run, e2eRoot)
   log(`${app.name}: ${result.status}, ${result.counts.passed} passed, ${result.counts.failed} failed`)

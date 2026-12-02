@@ -4,10 +4,12 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, join, posix, resolve } from 'node:path'
 import { detectConfig, readConfig } from '@cumulocity-iot/ui-sdk'
+import type { E2eRunner } from '@cumulocity-iot/ui-sdk'
 import { CONFIG_FILE, readAgentConfig } from './config'
 import type { AgentConfig } from './config'
 import { listApps } from './target'
 import type { AuthMode, Target } from './target'
+import { testRunner } from './tests'
 import { errorMessage } from './util'
 
 export interface ProfileApp {
@@ -18,7 +20,7 @@ export interface ProfileApp {
   contextPath?: string
   /** Package scripts for this app, by verb: `test`, `build`, `e2e:run` … */
   commands: Record<string, string>
-  /** Its Cypress config file, relative to the e2e root, when the e2e config pattern names an existing file. */
+  /** Its e2e config file, relative to the e2e root, when the e2e config pattern names an existing file. */
   e2eConfig?: string
 }
 
@@ -31,9 +33,11 @@ export interface Profile {
   /** Package scripts of the whole repository: lint, test, build, typecheck. */
   commands: Record<string, string>
   e2e?: {
-    /** Cypress project directory, relative to the repository; without it, the repository. */
+    /** e2e project directory (Cypress or Playwright), relative to the repository; without it, the repository. */
     root?: string
-    /** Cypress config file relative to the root, with `{app}` for the app name; the default config without it. */
+    /** `cypress` or `playwright`: the config file's name, else the root's config files (Playwright without a Cypress config). */
+    runner?: E2eRunner
+    /** The runner's config file relative to the root, with `{app}` for the app name; the default config without it. */
     config?: string
     auth?: AuthMode
     env?: Record<string, string>
@@ -58,7 +62,7 @@ export interface DiscoverOptions {
   e2eRoot?: string
 }
 
-const CYPRESS_CONFIGS = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(ext => `cypress.config.${ext}`)
+const E2E_CONFIGS = ['cypress', 'playwright'].flatMap(runner => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(ext => `${runner}.config.${ext}`))
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', 'out-tsc'])
 const LOCKFILES: Array<[string, NonNullable<Profile['packageManager']>['name']]> = [
   ['pnpm-lock.yaml', 'pnpm'],
@@ -70,8 +74,8 @@ const LOCKFILES: Array<[string, NonNullable<Profile['packageManager']>['name']]>
 ]
 const REPOSITORY_COMMANDS = ['lint', 'test', 'build', 'typecheck']
 const INTERACTIVE = ['watch', 'open', 'dev', 'start', 'serve']
-// Config files of other tools, which a per-app Cypress config pattern must not match: `eslint.config.mjs` in a checkout
-// folder named `eslint` is not that app's Cypress config.
+// Config files of other tools, which a per-app e2e config pattern must not match: `eslint.config.mjs` in a checkout
+// folder named `eslint` is not that app's e2e config.
 const TOOL_CONFIGS = new Set(['angular', 'astro', 'babel', 'commitlint', 'cypress', 'eslint', 'jest', 'karma', 'lint-staged', 'next', 'nuxt', 'playwright', 'postcss', 'prettier', 'rollup', 'stylelint', 'svelte', 'tailwind', 'tsup', 'vite', 'vitest', 'webpack'])
 const INSTRUCTIONS = ['AGENTS.md', 'CLAUDE.md', '.github/copilot-instructions.md', 'CONTRIBUTING.md']
 
@@ -185,9 +189,15 @@ function appCommands(scripts: string[], names: string[], pm: Profile['packageMan
   return commands
 }
 
-/** The Cypress projects: the repository itself or directories one level below it with a Cypress config. */
+/**
+ * The e2e projects: the repository itself or directories one level below it with a Cypress or Playwright config. When
+ * there are several, and one of them is the only Cypress project, that one: as before Playwright projects counted.
+ */
 function e2eRoots(repo: string): string[] {
-  return ['.', ...subdirectories(repo)].filter(dir => CYPRESS_CONFIGS.some(file => isFile(join(repo, dir, file))))
+  const dirs = ['.', ...subdirectories(repo)]
+  const roots = dirs.filter(dir => E2E_CONFIGS.some(file => isFile(join(repo, dir, file))))
+  const cypress = roots.filter(dir => E2E_CONFIGS.some(file => file.startsWith('cypress.') && isFile(join(repo, dir, file))))
+  return roots.length > 1 && cypress.length === 1 ? cypress : roots
 }
 
 /** Config files of the e2e root and one level below it, relative to the root. */
@@ -203,7 +213,7 @@ function configFiles(root: string): string[] {
 }
 
 /**
- * The per-app Cypress config pattern: a config file name with the app's name as one of its dot-separated parts
+ * The per-app e2e config pattern: a config file name with the app's name as one of its dot-separated parts
  * (`config/kpi.config.ts`, `cypress.kpi.config.ts`), for at least two apps, or for the only app.
  */
 function e2eConfigPattern(root: string, apps: string[]): string | undefined {
@@ -260,7 +270,7 @@ function configuredFields(config: AgentConfig | undefined): string[] {
   const fields: string[] = []
   if (config.world?.file)
     fields.push('world.file')
-  for (const key of ['root', 'config', 'auth', 'env'] as const) {
+  for (const key of ['root', 'runner', 'config', 'auth', 'env'] as const) {
     if (config.e2e?.[key] !== undefined)
       fields.push(`e2e.${key}`)
   }
@@ -307,18 +317,26 @@ export function discover(repo: string, options: DiscoverOptions = {}): Profile {
   }
   Object.assign(commands, config?.commands)
 
-  // e2e: an explicit root, then config.yml, then the single Cypress project; then its per-app configs and c8y-ui.json.
-  // Without a root, Cypress runs in the repository: config.yml's e2e settings still apply, nothing is detected for it.
+  // e2e: an explicit root, then config.yml, then the single e2e project; then its per-app configs, its runner and
+  // c8y-ui.json. Without a root, the runner runs in the repository: config.yml's e2e settings still apply, nothing is
+  // detected for it.
   const roots = settle('e2e.root', () => e2eRoots(repo)) ?? []
   const root = options.e2eRoot ?? config?.e2e?.root ?? (roots.length === 1 ? roots[0] : undefined)
   if (root === undefined && roots.length > 1)
-    unknown.push(`e2e.root (Cypress projects in ${roots.join(', ')})`)
+    unknown.push(`e2e.root (e2e projects in ${roots.join(', ')})`)
   else if (root === undefined && !unknown.some(field => field.startsWith('e2e.root')))
     unknown.push('e2e.root')
   const project = settle('c8y-ui.json', () => sdkProject(repo, root))
   const pattern = config?.e2e?.config ?? (root === undefined ? undefined : settle('e2e.config', () => e2eConfigPattern(join(repo, root), apps.map(a => a.name))))
   const auth = config?.e2e?.auth ?? project?.auth
-  const e2e: Profile['e2e'] = { ...(root !== undefined && { root }), ...(pattern && { config: pattern }), ...(auth && { auth }), ...(config?.e2e?.env && { env: config.e2e.env }) }
+  const runner = config?.e2e?.runner ?? (root === undefined ? undefined : settle('e2e.runner', () => testRunner({ repo, world: '' }, join(repo, root), pattern)))
+  const e2e: Profile['e2e'] = {
+    ...(root !== undefined && { root }),
+    ...(runner && { runner }),
+    ...(pattern && { config: pattern }),
+    ...(auth && { auth }),
+    ...(config?.e2e?.env && { env: config.e2e.env }),
+  }
   if (pattern) {
     for (const app of apps) {
       const file = pattern.replaceAll('{app}', app.name)
@@ -370,6 +388,8 @@ export function targetFromProfile(repo: string, profile: Profile, overrides: Tar
     world: profile.world?.file ?? '',
     ...(e2e && {
       ...(e2e.root !== undefined && { e2eRoot: e2e.root }),
+      // A configured runner only: a detected one follows the config file, which an explicit e2eConfig may change.
+      ...(e2e.runner && profile.configured.includes('e2e.runner') && { e2eRunner: e2e.runner }),
       ...(e2e.config && { e2eConfig: e2e.config, e2eConfigOptional: !profile.configured.includes('e2e.config') }),
       ...(e2e.auth && { e2eAuth: e2e.auth }),
     }),

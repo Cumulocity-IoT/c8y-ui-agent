@@ -1,5 +1,5 @@
 // One e2e run at a time per workbench, check or proof: two proofs would share the checkout's .git/worktrees, and
-// parallel Cypress runs compete for CPU, which makes tests flaky.
+// parallel e2e runs compete for CPU, which makes tests flaky.
 import { WorkbenchError } from './target'
 
 export class Slot {

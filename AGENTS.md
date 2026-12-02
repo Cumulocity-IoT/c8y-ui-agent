@@ -20,7 +20,7 @@ packages/workbench/   @cumulocity-iot/c8y-ui-workbench: MCP server on the Cumulo
   src/target.ts       the repository and its apps (angular.json, detectConfig of the SDK)
   src/discover.ts     the repository profile (docs/discovery.md); src/config.ts the keys of .c8y-agent/config.yml it reads
   src/preview.ts      preview_up: startDev of the SDK, one dev server and emulator per preview
-  src/tests.ts        one e2e run: runE2e of the SDK, per-test results from reporter/index.cjs
+  src/tests.ts        one e2e run: runE2e of the SDK (Cypress or Playwright), per-test results from reporter/
   src/screenshot.ts   screenshot: a preview's page in headless Chromium (Playwright), with errors and gaps
   src/check.ts        check: one e2e run on the working tree, as a status with failures and gaps
   src/slot.ts         one check or proof at a time
@@ -46,7 +46,7 @@ pack/                 the agent pack, a Claude Code plugin (docs/pack.md): run.m
 - The apply package (`packages/apply`) has no runtime dependencies: bundle what it needs, and take every input that decides where a result goes from the workflow, never from the agent's files (D16). Change `docs/result.md` with its rules.
 - The pack's hooks (`pack/hooks/`) run in the agent's session: plain Node ESM, no dependencies, no build. Change `docs/pack.md` with the playbook format, the roles, or the guard's rules.
 - The reusable workflow (`.github/workflows/run.yml`) decides in `c8y-ui-apply` (route, context, playbook, check), not in shell, so the decisions have unit tests. Change `docs/workflow.md` with its jobs, triggers, or inputs.
-- The reporter (`reporter/index.cjs`) runs inside Cypress: CommonJS, no dependencies. Its unit test mirrors the event shape of Cypress 15; check it against a real Cypress run after a Cypress major.
+- The reporters run inside the e2e runner: CommonJS, no dependencies. `reporter/index.cjs` (Cypress): its unit test mirrors the event shape of Cypress 15; check it against a real Cypress run after a Cypress major. `reporter/playwright.cjs`: its test runs it in a real Playwright process (D20).
 
 ## Rules
 
