@@ -204,3 +204,19 @@ Rejected:
 - Waiting for a `reporter` option in the SDK: the workbench would not run Playwright tests until the SDK and the workbench are both released.
 
 Decided on 2026-12-02.
+
+## D21: A run replaces an agent branch whose pull requests are all closed or merged
+
+A run used to continue `agent/<number>-<playbook>` whenever the branch existed. GitHub's "Automatically delete head branches" deletes a branch only when its pull request is merged, so after a reviewer closed an agent pull request, the next run on the issue continued the rejected commits and opened a new pull request with them. A merged branch that stayed (the setting off) did the same. Continuing such a branch also runs its `package.json` scripts on the agent's runner.
+
+- **The context job decides:** a branch with an open pull request, or with none yet, is continued (a rework round, or an apply job that pushed and failed to open the pull request). A branch whose pull requests (the newest 100) are all closed or merged is stale: the run starts from the default branch, and the step output `stale` names the branch's head.
+- **The apply job replaces it:** `check` accepts the branch at that stale head, requires the base on the default branch, and reports `replaces`. `apply` pushes with `--force-with-lease=<branch>:<stale head>`, so a branch that moved since the check's checkout is not overwritten, and rejects the result when a pull request from the branch was reopened since the run started. The stale head comes from the workflow (D16), never from the agent's files.
+- **A ruleset that blocks force pushes on `agent/*`** makes the replacement fail with a status comment. Deleting the branch by hand lets the next run through.
+
+Rejected:
+
+- Deleting stale branches by hand only: the review on onboarding asked for it, but it depends on someone remembering, and a forgotten branch brings rejected commits back.
+- Deleting the branch through the API before the push: two writes instead of one, and the deletion is not conditional on the branch's head.
+- Rejecting a run on a stale branch: the issue could not be worked on again until someone deletes the branch.
+
+Decided on 2026-12-02.

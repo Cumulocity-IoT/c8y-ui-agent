@@ -12,7 +12,7 @@ const COMMENTS = [
   { id: 2, body: '@c8y-ui-agent fix, keep the old icon', user: { login: 'alice' }, author_association: 'MEMBER', created_at: '2026-11-02T10:00:00Z' },
 ]
 
-function fakeGitHub(branch?: string): { github: GitHub, paths: string[] } {
+function fakeGitHub(branch?: string, pulls: Array<{ number: number, state: string }> = []): { github: GitHub, paths: string[] } {
   const paths: string[] = []
   const fake = async (url: string): Promise<Response> => {
     const path = url.replace('https://api.test/repos/o/r', '')
@@ -24,6 +24,8 @@ function fakeGitHub(branch?: string): { github: GitHub, paths: string[] } {
       return reply(path.includes('page=1') ? COMMENTS : [])
     if (path.startsWith('/git/ref/heads/'))
       return branch ? reply({ ref: `refs/heads/${path.slice('/git/ref/heads/'.length)}`, object: { sha: branch } }) : reply({ message: 'Not Found' }, 404)
+    if (path.startsWith('/pulls?state=all&per_page=100&head=o%3Aagent%2F12-fix'))
+      return reply(pulls)
     return reply({ message: 'Not Found' }, 404)
   }
   return { github: new GitHub({ token: 't', repository: 'o/r', apiUrl: 'https://api.test', fetch: fake as unknown as typeof fetch }), paths }
@@ -58,9 +60,19 @@ describe('writeContext', () => {
     expect(text.split('\n').filter(line => line.startsWith('## '))).toEqual(['## Comment 3 by @mallory (NONE)'])
   })
 
-  it('continues the agent branch when it exists', async () => {
-    const { github } = fakeGitHub('b'.repeat(40))
-    expect(await writeContext({ github, number: 12, playbook: 'fix', defaultSha: SHA, out })).toMatchObject({ base: 'b'.repeat(40), rework: true, files: ['issue.md'] })
+  it('continues the agent branch while it has an open pull request, or none yet', async () => {
+    const branch = 'b'.repeat(40)
+    const open = fakeGitHub(branch, [{ number: 31, state: 'open' }, { number: 20, state: 'closed' }])
+    expect(await writeContext({ github: open.github, number: 12, playbook: 'fix', defaultSha: SHA, out })).toEqual({ base: branch, rework: true, files: ['issue.md'], omitted: 0 })
+    // An apply job that pushed and then failed to open the pull request.
+    const none = fakeGitHub(branch)
+    expect(await writeContext({ github: none.github, number: 12, playbook: 'fix', defaultSha: SHA, out })).toEqual({ base: branch, rework: true, files: ['issue.md'], omitted: 0 })
+  })
+
+  it('starts from the default branch when every pull request from the agent branch is closed or merged', async () => {
+    const branch = 'b'.repeat(40)
+    const { github } = fakeGitHub(branch, [{ number: 31, state: 'closed' }])
+    expect(await writeContext({ github, number: 12, playbook: 'fix', defaultSha: SHA, out })).toEqual({ base: SHA, rework: false, stale: branch, files: ['issue.md'], omitted: 0 })
   })
 })
 

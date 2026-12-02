@@ -70,10 +70,13 @@ export function pushEnv(remote: string, token: string): Record<string, string> {
   }
 }
 
-function push(options: ApplyOptions, head: string, branch: string): void {
+function push(options: ApplyOptions, report: CheckReport, head: string): void {
   const remote = options.remote ?? `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${options.repository}.git`
-  // No --force: a branch that moved since the run started rejects the push. A branch already at head is a no-op.
-  git(options.dir)(['push', '--quiet', '--no-verify', remote, `${head}:refs/heads/${branch}`], { env: pushEnv(remote, options.token) })
+  const ref = `refs/heads/${report.branch}`
+  // No plain --force: a branch that moved since the run started rejects the push. A branch already at head is a no-op.
+  // A stale branch is replaced only while it is at the head the check saw.
+  const lease = report.replaces ? [`--force-with-lease=${ref}:${report.replaces}`] : []
+  git(options.dir)(['push', '--quiet', '--no-verify', ...lease, remote, `${head}:${ref}`], { env: pushEnv(remote, options.token) })
 }
 
 /** Pushes nothing: the status comment names the rules, and agent:failed is added. */
@@ -119,7 +122,11 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
         return reject(options, report, config.map(file =>
           ({ rule: 'agent-config', file, message: `${file} is protected: pull request #${open.number} is not a draft` })))
       }
-      push(options, report.head, report.branch)
+      // Someone reopened the stale branch's pull request after the run started: its commits are wanted again.
+      if (open && report.replaces) {
+        return reject(options, report, [{ rule: 'base', message: `pull request #${open.number} from ${report.branch} was reopened after the run started; run again to continue it` }])
+      }
+      push(options, report, report.head)
       log(`pushed ${report.commits} commit(s) to ${report.branch}`)
       pullRequest = open
         ? await options.github.updatePullRequest(open.number, { title, body })

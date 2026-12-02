@@ -156,11 +156,37 @@ describe('check', () => {
     expect(agentRun(PR, { base: r.base }).violations[0]?.message).toBe(`agent/12-fix is at ${branchHead.slice(0, 12)}, not at the base ${r.base.slice(0, 12)} the run started from`)
   })
 
+  it('replaces a stale agent branch from the default branch, only while it is at the stale head', () => {
+    commit(r.agent, { 'src/app.ts': 'rejected\n' })
+    run(r.agent, 'push', '--quiet', r.origin, 'HEAD:refs/heads/agent/12-fix')
+    const stale = run(r.agent, 'rev-parse', 'HEAD')
+    run(r.agent, 'reset', '--quiet', '--hard', r.base)
+    r.refresh()
+    commit(r.agent, { 'src/app.ts': 'fresh\n' })
+    expect(agentRun(PR, { stale })).toMatchObject({ ok: true, replaces: stale, commits: 1 })
+    // Without the stale head, the branch is a rework round's, and the base does not match it.
+    expect(rules(agentRun(PR))).toEqual(['base'])
+    const other = 'c'.repeat(40)
+    expect(agentRun(PR, { stale: other }).violations.map(v => v.message)).toEqual([`agent/12-fix is at ${stale.slice(0, 12)}, not at the stale head ${other.slice(0, 12)} the run replaces`])
+    // A replacement starts from the default branch, never from the stale branch.
+    run(r.agent, 'reset', '--quiet', '--hard', stale)
+    commit(r.agent, { 'src/app.ts': 'continued\n' })
+    expect(agentRun(PR, { base: stale, stale }).violations.map(v => v.message)).toEqual([`the base ${stale.slice(0, 12)} is not on main`])
+  })
+
+  it('replaces nothing when the stale branch is gone', () => {
+    commit(r.agent, { 'src/app.ts': 'fresh\n' })
+    const report = agentRun(PR, { stale: 'c'.repeat(40) })
+    expect(report.ok).toBe(true)
+    expect(report.replaces).toBeUndefined()
+  })
+
   it('throws on invalid workflow inputs', () => {
     const base = { dir: r.fresh, resultFile: 'x', base: r.base, defaultBranch: 'main', number: 1, playbook: 'fix' }
     expect(() => check({ ...base, number: 0 })).toThrow(UsageError)
     expect(() => check({ ...base, playbook: '../x' })).toThrow(UsageError)
     expect(() => check({ ...base, base: 'main' })).toThrow(UsageError)
+    expect(() => check({ ...base, stale: 'HEAD' })).toThrow(UsageError)
     expect(() => check({ ...base, playbookResult: 'review' as 'comment' })).toThrow(UsageError)
     expect(() => check({ ...base, defaultBranch: 'gone' })).toThrow(/origin\/gone is not in the checkout/)
   })

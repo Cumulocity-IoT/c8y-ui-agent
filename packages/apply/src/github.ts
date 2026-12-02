@@ -34,7 +34,7 @@ export interface Issue {
   pull_request?: unknown
   html_url?: string
 }
-export interface PullRequest { number: number, html_url: string, draft?: boolean }
+export interface PullRequest { number: number, html_url: string, draft?: boolean, state?: string }
 
 export class GitHub {
   private readonly api: string
@@ -125,10 +125,14 @@ export class GitHub {
     }
   }
 
-  async openPullRequest(branch: string): Promise<PullRequest | undefined> {
+  /** The pull requests from a branch of this repository: `open`, or `all` (the newest 100, closed and merged ones too). */
+  pullRequests(branch: string, state: 'open' | 'all'): Promise<PullRequest[]> {
     const owner = this.options.repository.split('/')[0]
-    const pulls = await this.request<PullRequest[]>('GET', `/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`)
-    return pulls[0]
+    return this.request<PullRequest[]>('GET', `/pulls?state=${state}&per_page=100&head=${encodeURIComponent(`${owner}:${branch}`)}`)
+  }
+
+  async openPullRequest(branch: string): Promise<PullRequest | undefined> {
+    return (await this.pullRequests(branch, 'open'))[0]
   }
 
   createPullRequest(pull: { title: string, body: string, head: string, base: string, draft: boolean }): Promise<PullRequest> {

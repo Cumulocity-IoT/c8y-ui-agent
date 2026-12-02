@@ -25,6 +25,11 @@ export interface CheckOptions {
   bundleFile?: string
   /** The commit the agent started from: the default branch, or the agent branch in a rework round. */
   base: string
+  /**
+   * The head of a stale agent branch, whose pull requests are all closed or merged (context job): the run started from
+   * the default branch and replaces the branch, if it is still at this commit.
+   */
+  stale?: string
   defaultBranch: string
   /** Where the default branch is in the checkout (default `origin/<defaultBranch>`). */
   defaultRef?: string
@@ -47,6 +52,8 @@ export interface CheckReport {
   base: string
   /** The bundle's commit, fetched to HEAD_REF. */
   head?: string
+  /** The stale agent branch's head that the push replaces (`--force-with-lease`); unset when the branch is gone. */
+  replaces?: string
   commits: number
   /** Every path the commits add, change, or delete. */
   files: string[]
@@ -63,8 +70,10 @@ function validate(options: CheckOptions): void {
     throw new UsageError(`the issue or pull request number must be a positive integer, not ${options.number}`)
   if (!PLAYBOOK.test(options.playbook))
     throw new UsageError(`the playbook must be a lowercase name, not ${JSON.stringify(options.playbook)}`)
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.base))
-    throw new UsageError(`the base must be a full commit id, not ${JSON.stringify(options.base)}`)
+  for (const [name, value] of [['base', options.base], ['stale branch head', options.stale]] as const) {
+    if (value !== undefined && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value))
+      throw new UsageError(`the ${name} must be a full commit id, not ${JSON.stringify(value)}`)
+  }
   if (!/^[\w./-]+$/.test(options.defaultBranch) || options.defaultBranch.startsWith('-'))
     throw new UsageError(`invalid default branch ${JSON.stringify(options.defaultBranch)}`)
   if (options.playbookResult !== undefined && options.playbookResult !== 'pull-request' && options.playbookResult !== 'comment')
@@ -213,17 +222,22 @@ export function check(options: CheckOptions): CheckReport {
     }
   }
 
-  // A new branch starts from the default branch; a rework round from the agent branch's head. The branch may also be
+  // A new branch starts from the default branch; a rework round from the agent branch's head. A run that replaces a
+  // stale branch starts from the default branch, and the branch must still be at the stale head. The branch may also be
   // at the bundle's head already: a re-run of an apply job whose push succeeded before a later write failed.
   const branchHead = resolve(run, `origin/${branch}`)
-  if (branchHead ? branchHead !== options.base && branchHead !== head : !isAncestor(run, options.base, defaultRef)) {
+  const expected = options.stale ?? options.base
+  if (branchHead && branchHead !== expected && branchHead !== head) {
     violations.push({
       rule: 'base',
-      message: branchHead
-        ? `${branch} is at ${branchHead.slice(0, 12)}, not at the base ${options.base.slice(0, 12)} the run started from`
-        : `the base ${options.base.slice(0, 12)} is not on ${options.defaultBranch}`,
+      message: options.stale
+        ? `${branch} is at ${branchHead.slice(0, 12)}, not at the stale head ${options.stale.slice(0, 12)} the run replaces`
+        : `${branch} is at ${branchHead.slice(0, 12)}, not at the base ${options.base.slice(0, 12)} the run started from`,
     })
   }
+  if ((!branchHead || options.stale) && !isAncestor(run, options.base, defaultRef))
+    violations.push({ rule: 'base', message: `the base ${options.base.slice(0, 12)} is not on ${options.defaultBranch}` })
+  const replaces = options.stale && branchHead === options.stale ? options.stale : undefined
 
   if (result?.outcome === 'pull-request' && options.playbookResult === 'comment')
     violations.push({ rule: 'result', message: `outcome pull-request, but the playbook ${options.playbook} answers with the status comment only` })
@@ -236,5 +250,5 @@ export function check(options: CheckOptions): CheckReport {
   const allowAgentConfig = options.playbook === 'setup' && result?.pullRequest?.draft === true
   violations.push(...checkPaths(files, { protect, allowAgentConfig, workspaces: workspaceGlobs(run, defaultRef) }))
 
-  return report({ result, head, commits, files })
+  return report({ result, head, commits, files, ...(replaces ? { replaces } : {}) })
 }
