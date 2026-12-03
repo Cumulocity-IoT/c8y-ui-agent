@@ -140,6 +140,7 @@ export function specArgument(runner: E2eRunner, specs: string[], e2eRoot: string
  * e2e root and workbench process. Playwright installs no browser with the package: its Chromium. Cypress downloads its
  * binary in an install script, which pnpm skips unless the repository allows it (`allowBuilds`,
  * `onlyBuiltDependencies`): `cypress install` is a check when the binary is in Cypress' cache, a download otherwise.
+ * `pnpm exec`, as runE2e starts the runner: a repository that pins npm fails both (docs/workflow.md, Not yet).
  */
 const RUNNER_INSTALL: Record<E2eRunner, string[]> = {
   cypress: ['exec', 'cypress', 'install'],
