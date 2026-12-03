@@ -234,7 +234,7 @@ Repositories whose world is not committed (the toolkit pulls its world from a de
 
 The agent still sees the tenant's data in the world, and sends what it reads to the model. The repository decides what its pull keeps. Whoever has the model key can open the run's sealed world while the artifact lasts (one day), so a leaked model key is rotated for this reason too.
 
-Not verified yet: that a reusable workflow's job reads the environment's secrets and variables by name without declaring them in `workflow_call` (GitHub documents environment secrets in reusable workflows, actionlint does not know them). The first run in the toolkit checks it.
+**Passed by name (2026-12-03):** the first run in the toolkit got empty credentials. GitHub hands a reusable workflow an environment secret only under a name the caller passes by name or with `secrets: inherit`; any other name resolves to an empty string without an error. So `run.yml` declares the five names under `workflow_call.secrets`, optional, and the caller passes them by name, although its own workflow has no value for them: the environment's value replaces the passed one in the prepare job. A repository or organization secret of the same name fills a name the environment lacks; the names are the agent's own, so that is a choice the repository makes, not its CI credentials. Not `secrets: inherit`: it would give the run every secret of the repository. The error of the credentials check names this case.
 
 Rejected:
 

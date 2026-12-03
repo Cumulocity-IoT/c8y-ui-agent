@@ -41,6 +41,19 @@ on:
         required: false
       C8Y_UI_AGENT_APP_KEY:
         required: false
+      # The world's credentials (D8): secrets of the environment that world.pull names, which the prepare job reads. A
+      # reusable workflow reads an environment secret only if the caller passes it by name (or uses secrets: inherit),
+      # even though the caller's workflow has no value for it: the environment's value replaces it in the prepare job.
+      C8Y_UI_AGENT_HOST:
+        required: false
+      C8Y_UI_AGENT_TENANT:
+        required: false
+      C8Y_UI_AGENT_USER:
+        required: false
+      C8Y_UI_AGENT_PASSWORD:
+        required: false
+      C8Y_UI_AGENT_TOKEN:
+        required: false
 
 permissions: {}
 
