@@ -136,16 +136,23 @@ export function specArgument(runner: E2eRunner, specs: string[], e2eRoot: string
 }
 
 /**
- * Playwright installs no browser with the package: its Chromium, once per e2e root and workbench process. The
- * repository's own Playwright, so the browser build matches it.
+ * What the runner needs besides its package, installed by the repository's own runner so the versions match, once per
+ * e2e root and workbench process. Playwright installs no browser with the package: its Chromium. Cypress downloads its
+ * binary in an install script, which pnpm skips unless the repository allows it (`allowBuilds`,
+ * `onlyBuiltDependencies`): `cypress install` is a check when the binary is in Cypress' cache, a download otherwise.
  */
-const browsers = new Map<string, Promise<void>>()
-export function ensurePlaywrightBrowser(e2eRoot: string, log: (line: string) => void, signal?: AbortSignal): Promise<void> {
-  let installed = browsers.get(e2eRoot)
+const RUNNER_INSTALL: Record<E2eRunner, string[]> = {
+  cypress: ['exec', 'cypress', 'install'],
+  playwright: ['exec', 'playwright', 'install', 'chromium'],
+}
+const installs = new Map<string, Promise<void>>()
+export function ensureRunner(runner: E2eRunner, e2eRoot: string, log: (line: string) => void, signal?: AbortSignal, command = 'pnpm'): Promise<void> {
+  const key = `${runner}\0${e2eRoot}`
+  let installed = installs.get(key)
   if (!installed) {
-    installed = runCommand('pnpm', ['exec', 'playwright', 'install', 'chromium'], e2eRoot, log, signal).then(() => {})
-    installed.catch(() => browsers.delete(e2eRoot))
-    browsers.set(e2eRoot, installed)
+    installed = runCommand(command, RUNNER_INSTALL[runner], e2eRoot, log, signal).then(() => {})
+    installed.catch(() => installs.delete(key))
+    installs.set(key, installed)
   }
   return installed
 }
@@ -201,8 +208,9 @@ export async function runTests(options: RunTestsOptions): Promise<TestRun> {
   })()
 
   try {
-    if (runner === 'playwright')
-      await ensurePlaywrightBrowser(e2eRoot, log.push, signal)
+    // The world first: a run without one ends before an install.
+    const world = worldFile(target)
+    await ensureRunner(runner, e2eRoot, log.push, signal)
     const result = await runE2e({
       root: e2eRoot,
       runner,
@@ -210,7 +218,7 @@ export async function runTests(options: RunTestsOptions): Promise<TestRun> {
       configFile: runnerConfigFile(runner, e2eRoot, configFile),
       contextPath: app.config.contextPath,
       config: app.config,
-      world: worldFile(target),
+      world,
       auth: target.e2eAuth ?? 'open',
       port,
       devPort,
