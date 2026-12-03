@@ -57,12 +57,14 @@ In `cumulocity-ui-toolkit`, a `triage` run took about 12 minutes and a `fix` run
 
 **The pull request** of a `fix` run has the title `fix(<app>): <summary> (#<issue>)`. The playbook asks for this content in the body; #150 in the [example](#example-issue-to-pull-request) used these headings:
 
-- **Cause:** why the bug happens, with files and lines.
+- **Cause:** why the bug happens, with files and lines: confirmed, with the evidence, or a hypothesis, with what would confirm it. Code comments and commit messages state only confirmed causes.
 - **Change:** what changed, file by file.
 - **Acceptance criteria:** a table that maps each criterion from the issue to the test that proves it.
 - **Evidence:** the `prove_regression` verdict with its counts. #150 also listed its `check` runs and the emulator gaps (requests the emulator does not answer).
+- **CI:** the workflow and job that will run the changed tests and code, or "none". A path filter can leave a change untested by CI.
 - **Open verifier findings**, if any.
-- **Changed existing assertions:** every assertion the change modified or removed, with the reason. Read this section closely: a fix should not weaken a test.
+- **Changed existing tests:** every assertion the change modified or removed, with the reason, and every setup change that changes what a test covers (another object, level, or type; data chosen at runtime), before and after. Read this section closely: a fix should not weaken a test.
+- **For a maintainer**, if any: files the change makes out of date that the agent may not change, such as an `AGENTS.md`, with the text to change.
 - `Closes #<issue>`, so the issue closes when the pull request merges.
 
 The pull request is a draft when the proof is not `regression` or the verifier has open findings. A draft is a finished proposal with weaker evidence, not unfinished work: read the Evidence section to decide whether the evidence is enough.
