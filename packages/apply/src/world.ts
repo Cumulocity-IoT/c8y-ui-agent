@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process'
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { relative, resolve, sep } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { parse as parseYaml } from 'yaml'
 
@@ -66,11 +66,20 @@ export function worldPath(dir: string, profile: unknown): string {
   const file = (profile as { world?: { file?: unknown } } | null)?.world?.file
   if (typeof file !== 'string' || file === '')
     throw new WorldError('the profile names no world file: set world.file in .c8y-agent/config.yml, or world in c8y-ui.json')
-  const path = resolve(dir, file)
-  const inside = relative(resolve(dir), path)
-  if (isAbsolute(file) || inside === '' || inside.startsWith(`..${sep}`) || inside === '..')
+  const inside = relative(resolve(dir), resolve(dir, file))
+  if (inside === '' || outside(inside))
     throw new WorldError(`the world file ${file} is not inside the repository`)
   return inside
+}
+
+/** A relative path that leaves its directory (`../x`), not a name that starts with two dots (`..x.json`). */
+const outside = (path: string): boolean => path === '..' || path.startsWith(`..${sep}`) || resolve(path) === path
+
+/** The credentials the pull step maps to go-c8y-cli's names: a host, and a token or a user and password. */
+export function checkCredentials(env: NodeJS.ProcessEnv, environment: string): void {
+  if (!env.C8Y_HOST || !(env.C8Y_TOKEN || (env.C8Y_USER && env.C8Y_PASSWORD))) {
+    throw new WorldError(`the environment ${environment} needs the secrets C8Y_UI_AGENT_HOST, and C8Y_UI_AGENT_TOKEN or C8Y_UI_AGENT_USER and C8Y_UI_AGENT_PASSWORD (a misspelled environment name gets an empty environment)`)
+  }
 }
 
 /**
@@ -78,6 +87,7 @@ export function worldPath(dir: string, profile: unknown): string {
  * checks the world file it wrote. The command's output goes to stderr.
  */
 export function pullWorld(options: { dir: string, plan: WorldPlan, world: string, env?: NodeJS.ProcessEnv }): void {
+  checkCredentials(options.env ?? process.env, options.plan.environment)
   const run = spawnSync('sh', ['-c', options.plan.command], { cwd: options.dir, env: options.env ?? process.env, stdio: ['ignore', process.stderr, process.stderr] })
   if (run.error)
     throw new WorldError(`the pull command did not start: ${run.error.message}`)
@@ -99,7 +109,7 @@ export function readWorld(dir: string, world: string): Buffer {
   if (!stat.isFile())
     throw new WorldError(`${world} is not a file`)
   // A link out of the checkout passes lstat's isFile only for the link itself; realpath catches a linked directory.
-  if (relative(realpathSync(dir), realpathSync(path)).startsWith('..'))
+  if (outside(relative(realpathSync(dir), realpathSync(path))))
     throw new WorldError(`${world} is not inside the repository`)
   if (stat.size > WORLD_LIMITS.bytes)
     throw new WorldError(`${world}: ${stat.size} bytes, at most ${WORLD_LIMITS.bytes}`)
@@ -108,8 +118,9 @@ export function readWorld(dir: string, world: string): Buffer {
   try {
     value = JSON.parse(bytes.toString('utf8'))
   }
-  catch (error) {
-    throw new WorldError(`${world} is not JSON: ${(error as Error).message}`)
+  catch {
+    // Not the parser's message: it quotes the file, which is tenant data, into a public log.
+    throw new WorldError(`${world} is not JSON`)
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new WorldError(`${world} is not a world: a JSON object`)
@@ -154,10 +165,25 @@ export function openWorld(sealed: Buffer, context: SealContext): Buffer {
   const salt = sealed.subarray(head, head + 16)
   const decipher = createDecipheriv('aes-256-gcm', key(context, salt), sealed.subarray(head + 16, head + 28))
   decipher.setAuthTag(sealed.subarray(head + 28, head + 44))
+  let zipped: Buffer
   try {
-    return gunzipSync(Buffer.concat([decipher.update(sealed.subarray(head + 44)), decipher.final()]), { maxOutputLength: WORLD_LIMITS.bytes })
+    zipped = Buffer.concat([decipher.update(sealed.subarray(head + 44)), decipher.final()])
   }
   catch {
     throw new WorldError('the sealed world does not open: another run, another secret, or a changed file')
   }
+  try {
+    return gunzipSync(zipped, { maxOutputLength: WORLD_LIMITS.bytes })
+  }
+  catch {
+    throw new WorldError(`the sealed world is larger than ${WORLD_LIMITS.bytes} bytes, or broken`)
+  }
+}
+
+/** The world's git blob id in the checkout, for the apply job's rule that no commit adds it (D8). */
+export function worldBlob(dir: string, world: string): string {
+  const run = spawnSync('git', ['hash-object', '--no-filters', '--', world], { cwd: dir, encoding: 'utf8' })
+  if (run.status !== 0)
+    throw new WorldError(`git hash-object ${world} failed: ${run.stderr.trim()}`)
+  return run.stdout.trim()
 }

@@ -12,7 +12,7 @@ import { GitHub } from './github'
 import { listPlaybooks, PlaybookError, resolvePlaybook, runPrompt } from './playbook'
 import { parseResult } from './result'
 import { route, RouteError } from './route'
-import { openWorld, pullWorld, readWorld, sealWorld, WorldError, worldPath, worldPlan } from './world'
+import { openWorld, pullWorld, readWorld, sealWorld, worldBlob, WorldError, worldPath, worldPlan } from './world'
 import type { SealContext } from './world'
 
 const USAGE = `Usage:
@@ -36,6 +36,7 @@ const USAGE = `Usage:
                                              run world.pull.command with this environment (the tenant's credentials),
                                              then check the world file the profile names
   c8y-ui-apply world seal --profile <file> --out <file> [--dir <checkout>]
+                                             step outputs file and blob: the world's path and git blob id
   c8y-ui-apply world open <sealed> --out <file>
                                              the world, encrypted for this run (secret in C8Y_UI_AGENT_SEAL_SECRET,
                                              GITHUB_REPOSITORY, GITHUB_RUN_ID), and back
@@ -49,6 +50,8 @@ Options of check and apply:
   --bundle <file>          its git bundle, if it made commits
   --base <sha>             the commit the run started from (from the workflow, not the agent job)
   --stale <sha>            the stale agent branch's head the run replaces (c8y-ui-apply context's output stale)
+  --world-file <path>      the pulled world's path, which no commit may add (c8y-ui-apply world seal's output file)
+  --world-blob <id>        its git blob id, which no commit may add at any path (output blob)
   --default-branch <name>  the repository's default branch
   --number <n>             the issue or pull request of the run
   --playbook <name>        the run's playbook
@@ -64,6 +67,8 @@ const { values, positionals } = parseArgs({
     'bundle': { type: 'string' },
     'base': { type: 'string' },
     'stale': { type: 'string' },
+    'world-file': { type: 'string' },
+    'world-blob': { type: 'string' },
     'default-branch': { type: 'string' },
     'default-ref': { type: 'string' },
     'number': { type: 'string' },
@@ -118,6 +123,7 @@ function checkOptions(): CheckOptions {
     bundleFile: values.bundle ? resolve(values.bundle) : undefined,
     base: required('base'),
     ...(values.stale ? { stale: values.stale } : {}),
+    ...(values['world-file'] || values['world-blob'] ? { world: { file: values['world-file'] || undefined, blob: values['world-blob'] || undefined } } : {}),
     defaultBranch: required('default-branch'),
     defaultRef: values['default-ref'],
     number: Number(required('number')),
@@ -308,7 +314,10 @@ function world(action: string | undefined): number {
         return 0
       }
       case 'seal': {
-        writeFileSync(resolve(required('out')), sealWorld(readWorld(dir, file()), sealContext()))
+        const world = file()
+        writeFileSync(resolve(required('out')), sealWorld(readWorld(dir, world), sealContext()))
+        output('file', world.split('\\').join('/'))
+        output('blob', worldBlob(dir, world))
         return 0
       }
       case 'open': {

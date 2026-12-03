@@ -7,7 +7,7 @@ An agent run writes nothing to GitHub. Its job ends with two files, and a separa
 | Agent | No GitHub credential | Writes `result.json`; `c8y-ui-apply bundle` packs its commits since the base into `agent.bundle`. Uploads both as an artifact. |
 | Apply | First no token, then an App token | `c8y-ui-apply check` in a fresh checkout. Then `c8y-ui-apply apply` with a token whose permissions depend on the check: push, pull request, labels, status comment; or only the status comment that names the rejected rules. |
 
-Everything the agent job produces is untrusted: the agent can change any file on its runner, including the artifact. The apply job therefore takes the number, the playbook, the playbook's result (`pull-request` or `comment`, from `c8y-ui-apply playbook`, [pack.md](pack.md)), the base commit, the stale branch head, and the default branch from the workflow (the filter and context jobs), never from the agent's files. The number is the issue the run works on: it names the branch `agent/<number>-<playbook>` and receives the status comment. A rework round started on the agent's pull request passes the issue number from the branch name.
+Everything the agent job produces is untrusted: the agent can change any file on its runner, including the artifact. The apply job therefore takes the number, the playbook, the playbook's result (`pull-request` or `comment`, from `c8y-ui-apply playbook`, [pack.md](pack.md)), the base commit, the stale branch head, the pulled world's path and blob id, and the default branch from the workflow (the filter and context jobs), never from the agent's files. The number is the issue the run works on: it names the branch `agent/<number>-<playbook>` and receives the status comment. A rework round started on the agent's pull request passes the issue number from the branch name.
 
 ## result.json
 
@@ -51,6 +51,7 @@ Unknown fields are errors, so a typo does not pass silently. The file is at most
 | `package-sources` | A changed `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `.pnpmfile.cjs`, or `.pnpmfile.mjs` at any depth; `.gitmodules`, `.yarn/releases/`, or `.yarn/plugins/` at the root |
 | `developer-tools` | A changed path under `.husky/`, `.vscode/`, or `.devcontainer/`: code that runs on developers' machines |
 | `lockfile` | A changed lockfile (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `bun.lock`, `bun.lockb`) without a changed `package.json` or `pnpm-workspace.yaml` in its directory; for a root lockfile, also a `package.json` of a workspace package (`pnpm-workspace.yaml` `packages` or `package.json` `workspaces` on the default branch) |
+| `world` | With `world.pull` (D8): a commit adds or changes the pulled world's path, or adds a file with the world's content at any path. The prepare job passes the path and the git blob id (`--world-file`, `--world-blob`) |
 | `protect` | A changed path that matches `protect` in `.c8y-agent/config.yml` on the default branch: a path, a directory ending in `/`, or a glob (`*` within a segment, `**` across segments) |
 | `config` | `.c8y-agent/config.yml` on the default branch is not valid YAML, or `protect` is not a list of paths: the check fails closed |
 | `check` | The check itself failed on the agent's output (for example a git error); `apply` reports it like a violation |

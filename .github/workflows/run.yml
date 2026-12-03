@@ -193,7 +193,7 @@ jobs:
           "$APPLY" context --number "$NUMBER" --playbook "$PLAYBOOK" --default-sha "$DEFAULT_SHA" \
             --out "$RUNNER_TEMP/agent-context/context" ${COMMENT:+--comment "$COMMENT"} > /dev/null
       - uses: actions/upload-artifact@v7
-        if: steps.playbook.outputs.error == ''
+        if: steps.playbook.outputs.error == '' && steps.world.outputs.error == ''
         with:
           name: c8y-ui-agent-context
           path: ${{ runner.temp }}/agent-context
@@ -210,9 +210,18 @@ jobs:
     permissions:
       contents: read
       packages: read
+    outputs:
+      world-file: ${{ steps.seal.outputs.file }}
+      world-blob: ${{ steps.seal.outputs.blob }}
     env:
       VERSION: ${{ needs.filter.outputs.version }}
     steps:
+      # The seal needs the model key: fail before the pull, with the agent job's message. The world environment must not
+      # define its own ANTHROPIC_API_KEY: it would replace the caller's here only, and the agent job could not open it.
+      - name: Check the model key
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: '[ -n "$KEY" ] || { echo "::error::The secret ANTHROPIC_API_KEY is not set: pass it in the caller''s secrets."; exit 1; }'
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.context.outputs.default-sha }}
@@ -245,7 +254,12 @@ jobs:
         run: |
           npm install --ignore-scripts --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/tools" \
             "@cumulocity-iot/c8y-ui-workbench@$VERSION" "@cumulocity-iot/c8y-ui-apply@$VERSION"
-          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          # Only the two tools on the PATH, not their dependencies' binaries (c8y-ui): the repository's own stay first.
+          mkdir -p "$RUNNER_TEMP/bin"
+          for tool in c8y-ui-workbench c8y-ui-apply; do
+            ln -s "$RUNNER_TEMP/tools/node_modules/.bin/$tool" "$RUNNER_TEMP/bin/$tool"
+          done
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           # Not the setup action: it restores c8y from an Actions cache, which the agent job can write.
           name="c8y_${GO_C8Y_CLI_VERSION}_linux_amd64"
           curl -fsSL -o "$RUNNER_TEMP/c8y.tar.gz" "https://github.com/reubenmiller/go-c8y-cli/releases/download/v${GO_C8Y_CLI_VERSION}/${name}.tar.gz"
@@ -256,19 +270,22 @@ jobs:
       - name: Profile
         working-directory: repo
         run: c8y-ui-workbench profile > "$RUNNER_TEMP/profile.json"
-      # The credentials only in this step: the environment's secrets or variables with the names go-c8y-cli reads.
+      # The credentials only in this step: the environment's secrets, under names of their own, so the repository's CI
+      # credentials (C8Y_HOST, ...) never stand in for missing ones. Secrets, not variables: a step's environment is in
+      # the public log, and secrets are masked there. Mapped to the names go-c8y-cli reads.
       - name: Pull the world
         working-directory: repo
         timeout-minutes: 10
         env:
-          C8Y_HOST: ${{ secrets.C8Y_HOST || vars.C8Y_HOST }}
-          C8Y_TENANT: ${{ secrets.C8Y_TENANT || vars.C8Y_TENANT }}
-          C8Y_USER: ${{ secrets.C8Y_USER || vars.C8Y_USER }}
-          C8Y_PASSWORD: ${{ secrets.C8Y_PASSWORD }}
-          C8Y_TOKEN: ${{ secrets.C8Y_TOKEN }}
+          C8Y_HOST: ${{ secrets.C8Y_UI_AGENT_HOST }}
+          C8Y_TENANT: ${{ secrets.C8Y_UI_AGENT_TENANT }}
+          C8Y_USER: ${{ secrets.C8Y_UI_AGENT_USER }}
+          C8Y_PASSWORD: ${{ secrets.C8Y_UI_AGENT_PASSWORD }}
+          C8Y_TOKEN: ${{ secrets.C8Y_UI_AGENT_TOKEN }}
           C8Y_SETTINGS_DEFAULTS_DRY: 'false'
         run: c8y-ui-apply world pull --dir . --profile "$RUNNER_TEMP/profile.json" > /dev/null
       - name: Seal the world for this run
+        id: seal
         working-directory: repo
         env:
           C8Y_UI_AGENT_SEAL_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -308,7 +325,7 @@ jobs:
       - name: Check the model key
         env:
           KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: '[ -n "$KEY" ] || { echo "::error::The secret ANTHROPIC_API_KEY is not set: pass it with secrets: inherit."; exit 1; }'
+        run: '[ -n "$KEY" ] || { echo "::error::The secret ANTHROPIC_API_KEY is not set: pass it in the caller''s secrets."; exit 1; }'
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.context.outputs.base }}
@@ -505,7 +522,8 @@ jobs:
       STALE: ${{ needs.context.outputs.stale }}
       DEFAULT_BRANCH: ${{ needs.context.outputs.default-branch }}
       ERROR: ${{ needs.context.outputs.error }}
-      PREPARE: ${{ needs.prepare.result }}
+      WORLD_FILE: ${{ needs.prepare.outputs.world-file }}
+      WORLD_BLOB: ${{ needs.prepare.outputs.world-blob }}
       TRIGGER: ${{ needs.filter.outputs.trigger }}
       VERSION: ${{ needs.filter.outputs.version }}
     steps:
@@ -552,11 +570,11 @@ jobs:
         run: |
           "$RUNNER_TEMP/apply/node_modules/.bin/c8y-ui-apply" check --dir repo \
             --result "$RUNNER_TEMP/agent/result.json" --bundle "$RUNNER_TEMP/agent/agent.bundle" \
-            --base "$BASE" ${STALE:+--stale "$STALE"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
+            --base "$BASE" ${STALE:+--stale "$STALE"} ${WORLD_FILE:+--world-file "$WORLD_FILE"} ${WORLD_BLOB:+--world-blob "$WORLD_BLOB"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
             ${PLAYBOOK_RESULT:+--playbook-result "$PLAYBOOK_RESULT"} > /dev/null
       # A passed check gets a token that can push; anything else only a token that can comment and label.
       - id: write
-        if: steps.check.outputs.ok == 'true' && needs.context.outputs.error == ''
+        if: steps.check.outputs.ok == 'true' && needs.context.outputs.error == '' && needs.prepare.result != 'failure' && needs.prepare.result != 'cancelled'
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ secrets.C8Y_UI_AGENT_CLIENT_ID }}
@@ -565,7 +583,7 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - id: report
-        if: steps.check.outputs.ok != 'true' || needs.context.outputs.error != ''
+        if: steps.check.outputs.ok != 'true' || needs.context.outputs.error != '' || needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled'
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ secrets.C8Y_UI_AGENT_CLIENT_ID }}
@@ -583,6 +601,6 @@ jobs:
           if [ "$TRIGGER" = label ]; then remove=(--remove-label "agent:$PLAYBOOK"); fi
           "$RUNNER_TEMP/apply/node_modules/.bin/c8y-ui-apply" apply --dir repo \
             --result "$RUNNER_TEMP/agent/result.json" --bundle "$RUNNER_TEMP/agent/agent.bundle" \
-            --base "$BASE" ${STALE:+--stale "$STALE"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
+            --base "$BASE" ${STALE:+--stale "$STALE"} ${WORLD_FILE:+--world-file "$WORLD_FILE"} ${WORLD_BLOB:+--world-blob "$WORLD_BLOB"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
             ${PLAYBOOK_RESULT:+--playbook-result "$PLAYBOOK_RESULT"} \
             --bot-login "$SLUG[bot]" --run-url "$RUN_URL" "${remove[@]}" > /dev/null

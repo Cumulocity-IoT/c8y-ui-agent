@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // c8y-ui-workbench: the MCP server (default), or its tools from a shell.
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { check } from './check'
@@ -72,7 +72,7 @@ function profile(): Profile {
   const found = discover(repo, { e2eRoot: values['e2e-root'] })
   if (!values.world)
     return found
-  return { ...found, world: { file: values.world, exists: existsSync(resolve(repo, values.world)) }, unknown: found.unknown.filter(field => field !== 'world') }
+  return { ...found, world: { file: values.world, exists: statSync(resolve(repo, values.world), { throwIfNoEntry: false })?.isFile() === true }, unknown: found.unknown.filter(field => field !== 'world') }
 }
 
 function target(p: Profile = profile()): Target {

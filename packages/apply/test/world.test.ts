@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openWorld, pullWorld, readWorld, sealWorld, WorldError, worldPath, worldPlan } from '../src/world'
+import { checkCredentials, openWorld, pullWorld, readWorld, sealWorld, worldBlob, WorldError, worldPath, worldPlan } from '../src/world'
 
 let dir: string
 beforeEach(() => {
@@ -48,22 +48,37 @@ describe('worldPath', () => {
     expect(() => worldPath(dir, {})).toThrow(/names no world file/)
     expect(() => worldPath(dir, { world: { file: '../w.json' } })).toThrow(/not inside the repository/)
     expect(() => worldPath(dir, { world: { file: '/etc/w.json' } })).toThrow(/not inside the repository/)
+    expect(worldPath(dir, { world: { file: join(dir, 'w.json') } })).toBe('w.json')
+    expect(worldPath(dir, { world: { file: '..w.json' } })).toBe('..w.json')
   })
 })
 
 describe('pullWorld', () => {
   const plan = (command: string): { command: string, environment: string } => ({ command, environment: 'e' })
+  const env = { PATH: process.env.PATH, C8Y_HOST: 'h', C8Y_TOKEN: 't' }
 
   it('runs the command at the repository root with the given environment, and checks the file', () => {
-    pullWorld({ dir, plan: plan('mkdir -p t && printf \'{"tenant":"%s"}\' "$C8Y_HOST" > t/w.json'), world: 't/w.json', env: { PATH: process.env.PATH, C8Y_HOST: 'h' } })
+    pullWorld({ dir, plan: plan('mkdir -p t && printf \'{"tenant":"%s"}\' "$C8Y_HOST" > t/w.json'), world: 't/w.json', env })
     expect(readWorld(dir, 't/w.json').toString()).toBe('{"tenant":"h"}')
   })
 
-  it('fails on a failed command, a missing file, and a file that is no world', () => {
-    expect(() => pullWorld({ dir, plan: plan('exit 4'), world: 'w.json' })).toThrow(/exited with 4/)
-    expect(() => pullWorld({ dir, plan: plan('true'), world: 'w.json' })).toThrow(/wrote no w.json/)
-    expect(() => pullWorld({ dir, plan: plan('echo nope > w.json'), world: 'w.json' })).toThrow(/is not JSON/)
-    expect(() => pullWorld({ dir, plan: plan('echo [] > w.json'), world: 'w.json' })).toThrow(/is not a world/)
+  it('needs a host, and a token or a user and password, before it runs anything', () => {
+    expect(() => checkCredentials({ C8Y_HOST: 'h', C8Y_USER: 'u', C8Y_PASSWORD: 'p' }, 'e')).not.toThrow()
+    expect(() => checkCredentials({ C8Y_HOST: 'h', C8Y_USER: 'u' }, 'world')).toThrow(/the environment world needs the secrets C8Y_UI_AGENT_HOST/)
+    expect(() => pullWorld({ dir, plan: plan('echo {} > w.json'), world: 'w.json', env: { PATH: process.env.PATH, C8Y_TOKEN: 't' } })).toThrow(WorldError)
+    expect(() => readWorld(dir, 'w.json')).toThrow(/wrote no w.json/)
+  })
+
+  it('fails on a failed command, a missing file, and a file that is no world, without quoting the file', () => {
+    expect(() => pullWorld({ dir, plan: plan('exit 4'), world: 'w.json', env })).toThrow(/exited with 4/)
+    expect(() => pullWorld({ dir, plan: plan('true'), world: 'w.json', env })).toThrow(/wrote no w.json/)
+    expect(() => pullWorld({ dir, plan: plan('echo \'{"site": "Secret"\' > w.json'), world: 'w.json', env })).toThrow(/^w.json is not JSON$/)
+    expect(() => pullWorld({ dir, plan: plan('echo [] > w.json'), world: 'w.json', env })).toThrow(/is not a world/)
+  })
+
+  it('names the world\'s git blob', () => {
+    writeFileSync(join(dir, 'w.json'), '{}\n')
+    expect(worldBlob(dir, 'w.json')).toBe('0967ef424bce6791893e9a57bb952f80fd536e93')
   })
 
   it('does not follow a link out of the repository', () => {
