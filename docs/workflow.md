@@ -21,7 +21,7 @@ permissions:
   packages: read
 jobs:
   agent:
-    uses: Cumulocity-IoT/c8y-ui-agent/.github/workflows/run.yml@v0.8.1
+    uses: Cumulocity-IoT/c8y-ui-agent/.github/workflows/run.yml@v0.9.1
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       C8Y_UI_AGENT_CLIENT_ID: ${{ secrets.C8Y_UI_AGENT_CLIENT_ID }}
@@ -104,7 +104,7 @@ The pull command's output goes to the job log, which is public for a public repo
 
 ## Versions
 
-The context and agent jobs check out the pack at `job.workflow_sha`, the commit of the `run.yml` that runs. The filter job looks up the release tag `v<version>` that points to that commit (`git ls-remote` on this public repository) and installs the packages of that version, so a caller pinned to `run.yml@v0.8.1` gets the pack and the packages of 0.8.1. A call at a commit without a release tag stops, unless the input `package-version` names the packages to use: for testing a branch of the workflow with released packages.
+The context and agent jobs check out the pack at `job.workflow_sha`, the commit of the `run.yml` that runs. The filter job looks up the release tag `v<version>` that points to that commit (`git ls-remote` on this public repository) and installs the packages of that version, so a caller pinned to `run.yml@v0.9.1` gets the pack and the packages of 0.9.1. A call at a commit without a release tag stops, unless the input `package-version` names the packages to use: for testing a branch of the workflow with released packages.
 
 ## Limits
 
