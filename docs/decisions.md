@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions taken for the C8Y UI Agent. Add a decision here when it is taken, with the date and the rejected alternatives. Numbers follow the design specification; open decisions (D3 to D6, D8) are added once they are taken.
+Decisions taken for the C8Y UI Agent. Add a decision here when it is taken, with the date and the rejected alternatives. Numbers follow the design specification; open decisions (D3 to D6) are added once they are taken.
 
 ## D1: Claude Code is the agent runtime
 
@@ -220,3 +220,26 @@ Rejected:
 - Rejecting a run on a stale branch: the issue could not be worked on again until someone deletes the branch.
 
 Decided on 2026-12-02.
+
+## D8: A prepare job pulls the world from a tenant; the agent gets it sealed, never the credentials
+
+Repositories whose world is not committed (the toolkit pulls its world from a dev tenant at the start of each e2e job) need it pulled for each run. The credentials must not reach the agent's runner: the agent controls it, and an instruction in an issue could send them out.
+
+- **The repository's own command** pulls the world: `world.pull.command` in `.c8y-agent/config.yml` on the default branch, run at the repository root. It writes the world file the profile names. The workflow does not know the repository's roots, limits, or filters.
+- **A prepare job** runs the command in the GitHub environment `world.pull.environment` names, on the default branch's head, before the agent job. Only the pull step gets the credentials, under go-c8y-cli's names (`C8Y_HOST`, `C8Y_TENANT`, `C8Y_USER`, `C8Y_PASSWORD`, `C8Y_TOKEN`). Fixed names, not a list in the config: a reusable workflow reads a secret only by a name written into it, and passing `toJSON(secrets)` would also hand the command the App's key.
+- **go-c8y-cli** comes as a pinned release, checked against its checksum, not through its setup action: the action restores the binary from an Actions cache, and the agent job can write the default branch's caches, so a poisoned binary would run with the credentials.
+- **Sealed:** the world reaches the agent job as an artifact, which anyone can download from a public repository. It is gzipped and encrypted with AES-256-GCM, with a key derived (HKDF) from `ANTHROPIC_API_KEY`, the repository, and the run's id: both jobs have that secret, and the public does not. The agent job opens it outside the checkout and gives it to the workbench with `--world`, which the `profile` command now honors as well.
+- **Errors:** an invalid `world.pull` ends the run in the context job like a playbook error; a failed pull skips the agent job, and the apply job reports it.
+
+The agent still sees the tenant's data in the world, and sends what it reads to the model. The repository decides what its pull keeps.
+
+Not verified yet: that a reusable workflow's job reads the environment's secrets and variables by name without declaring them in `workflow_call` (GitHub documents environment secrets in reusable workflows, actionlint does not know them). The first run in the toolkit checks it.
+
+Rejected:
+
+- Pulling in the agent job before the agent starts: the credentials would be on the agent's runner, in the runner's memory, for the whole job.
+- Committing a world to the repository: the toolkit is public, and a pulled world is tenant data. A synthetic world would need upkeep that the repository's tests do not have today.
+- A random key passed as a job output: the dependent job's log prints a step's environment, and a masked output is dropped.
+- A list of secret names in `world.pull`: see above.
+
+Decided on 2026-12-03.

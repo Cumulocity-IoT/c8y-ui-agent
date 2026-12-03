@@ -16,3 +16,5 @@ export { LABEL, LIMITS, parseResult, RESULT_VERSION, STATE_LABELS } from './resu
 export { ASSOCIATIONS, HANDLE, parseCommand, route, RouteError } from './route'
 export type { Route, RouteEvent, Trigger } from './route'
 export type { AgentResult, Outcome, Parsed } from './result'
+export { openWorld, pullWorld, readWorld, sealWorld, WORLD_LIMITS, WorldError, worldPath, worldPlan } from './world'
+export type { SealContext, WorldPlan } from './world'
