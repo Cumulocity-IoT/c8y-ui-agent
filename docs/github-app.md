@@ -1,6 +1,6 @@
 # Registering the GitHub App
 
-The App "C8Y UI Agent" gives the agent its bot identity and the short-lived tokens of the apply job (D2, D7, D9). An owner of the `Cumulocity-IoT` organization registers it once. Not done yet.
+The App "C8Y UI Agent" gives the agent its bot identity and the short-lived tokens of the apply job (D2, D7, D9). An owner of the `Cumulocity-IoT` organization registers it once. It is registered and installed on the first repositories.
 
 ## Register
 
