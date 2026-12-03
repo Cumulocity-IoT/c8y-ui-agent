@@ -78,7 +78,7 @@ const outside = (path: string): boolean => path === '..' || path.startsWith(`..$
 /** The credentials the pull step maps to go-c8y-cli's names: a host, and a token or a user and password. */
 export function checkCredentials(env: NodeJS.ProcessEnv, environment: string): void {
   if (!env.C8Y_HOST || !(env.C8Y_TOKEN || (env.C8Y_USER && env.C8Y_PASSWORD))) {
-    throw new WorldError(`the environment ${environment} needs the secrets C8Y_UI_AGENT_HOST, and C8Y_UI_AGENT_TOKEN or C8Y_UI_AGENT_USER and C8Y_UI_AGENT_PASSWORD (a misspelled environment name gets an empty environment)`)
+    throw new WorldError(`the environment ${environment} needs the secrets C8Y_UI_AGENT_HOST, and C8Y_UI_AGENT_TOKEN or C8Y_UI_AGENT_USER and C8Y_UI_AGENT_PASSWORD; the caller workflow must pass these names under secrets, or they are empty here (docs/workflow.md, The world). A misspelled environment name gets an empty environment`)
   }
 }
 

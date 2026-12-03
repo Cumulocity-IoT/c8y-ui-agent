@@ -64,7 +64,7 @@ describe('pullWorld', () => {
 
   it('needs a host, and a token or a user and password, before it runs anything', () => {
     expect(() => checkCredentials({ C8Y_HOST: 'h', C8Y_USER: 'u', C8Y_PASSWORD: 'p' }, 'e')).not.toThrow()
-    expect(() => checkCredentials({ C8Y_HOST: 'h', C8Y_USER: 'u' }, 'world')).toThrow(/the environment world needs the secrets C8Y_UI_AGENT_HOST/)
+    expect(() => checkCredentials({ C8Y_HOST: 'h', C8Y_USER: 'u' }, 'world')).toThrow(/the environment world needs the secrets C8Y_UI_AGENT_HOST.*the caller workflow must pass these names/)
     expect(() => pullWorld({ dir, plan: plan('echo {} > w.json'), world: 'w.json', env: { PATH: process.env.PATH, C8Y_TOKEN: 't' } })).toThrow(WorldError)
     expect(() => readWorld(dir, 'w.json')).toThrow(/wrote no w.json/)
   })

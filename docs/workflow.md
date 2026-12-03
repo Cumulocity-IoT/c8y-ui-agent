@@ -26,9 +26,15 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       C8Y_UI_AGENT_CLIENT_ID: ${{ secrets.C8Y_UI_AGENT_CLIENT_ID }}
       C8Y_UI_AGENT_APP_KEY: ${{ secrets.C8Y_UI_AGENT_APP_KEY }}
+      # Only with world.pull: secrets of its environment, passed by name (see The world)
+      C8Y_UI_AGENT_HOST: ${{ secrets.C8Y_UI_AGENT_HOST }}
+      C8Y_UI_AGENT_TENANT: ${{ secrets.C8Y_UI_AGENT_TENANT }}
+      C8Y_UI_AGENT_USER: ${{ secrets.C8Y_UI_AGENT_USER }}
+      C8Y_UI_AGENT_PASSWORD: ${{ secrets.C8Y_UI_AGENT_PASSWORD }}
+      C8Y_UI_AGENT_TOKEN: ${{ secrets.C8Y_UI_AGENT_TOKEN }}
 ```
 
-Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permissions are the most any job of the run gets; each job asks for less. Pass the three secrets by name rather than `secrets: inherit`, so the run gets no others. Turn on "Automatically delete head branches" in the repository's settings: merged agent branches then go away. A run does not continue an agent branch that is still at the head of a closed or merged pull request; see Jobs.
+Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permissions are the most any job of the run gets; each job asks for less. Pass the secrets by name rather than `secrets: inherit`, so the run gets no others. Turn on "Automatically delete head branches" in the repository's settings: merged agent branches then go away. A run does not continue an agent branch that is still at the head of a closed or merged pull request; see Jobs.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -42,6 +48,7 @@ Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permiss
 |---|---|
 | `ANTHROPIC_API_KEY` | The agent job's Claude Code step |
 | `C8Y_UI_AGENT_CLIENT_ID`, `C8Y_UI_AGENT_APP_KEY` | The apply job's App tokens (organization secrets) |
+| `C8Y_UI_AGENT_HOST`, `C8Y_UI_AGENT_TENANT`, `C8Y_UI_AGENT_USER`, `C8Y_UI_AGENT_PASSWORD`, `C8Y_UI_AGENT_TOKEN` | The prepare job's pull, with `world.pull` only: secrets of its environment ([The world](#the-world)) |
 
 ## Starting a run
 
@@ -80,12 +87,12 @@ world:
 
 - **The context job** reads `world.pull` from the default branch (`c8y-ui-apply world plan`). An invalid `world.pull` ends the run with a status comment, as a playbook error does.
 - **The prepare job** runs in that environment, on the default branch's head: it installs the repository's dependencies and go-c8y-cli (a pinned release, checked against its checksum; the UI SDK's `pullWorld` calls it), then runs the command with the credentials, and checks that the world file the profile names is a JSON object of at most 200 MB.
-- **Credentials:** environment secrets `C8Y_UI_AGENT_HOST`, and `C8Y_UI_AGENT_TOKEN` or `C8Y_UI_AGENT_USER` and `C8Y_UI_AGENT_PASSWORD`; `C8Y_UI_AGENT_TENANT` if needed. Only the pull step gets them, as the names go-c8y-cli reads (`C8Y_HOST`, …). Names of their own, so the repository's CI credentials never stand in for missing ones; secrets, not variables, because the log prints a step's environment and masks only secrets. Without them the job stops before the command runs. Use a user that can only read.
+- **Credentials:** environment secrets `C8Y_UI_AGENT_HOST`, and `C8Y_UI_AGENT_TOKEN` or `C8Y_UI_AGENT_USER` and `C8Y_UI_AGENT_PASSWORD`; `C8Y_UI_AGENT_TENANT` if needed. The caller passes them by name, as in [Calling it](#calling-it), although its own workflow has no value for them: GitHub hands a reusable workflow an environment secret only under a name the caller passes, and resolves any other name to an empty string without an error. In the prepare job, the environment's value replaces the passed one. Only the pull step gets them, as the names go-c8y-cli reads (`C8Y_HOST`, …). Names of their own, so the repository's CI credentials never stand in for missing ones; secrets, not variables, because the log prints a step's environment and masks only secrets. Without them the job stops before the command runs. Use a user that can only read.
 - **Sealed for the run:** artifacts of a public repository can be downloaded by anyone, so the world goes to the agent job encrypted (AES-256-GCM, a key derived from `ANTHROPIC_API_KEY`, the repository, and the run's id). The agent job opens it outside the checkout and passes it to the workbench with `--world`. The artifact is kept for one day: re-running a failed agent job later than that fails, and needs a new run.
 - **Not in a commit:** the apply job rejects commits that add the world, at its path or with its content at any other path (rule `world`, [result.md](result.md)). A changed copy passes, so the pack tells the agent never to copy it.
 - **A failed pull** skips the agent, and the apply job reports it on the issue.
 
-Set the environment up for the agent alone: its credentials, and the deployment branch policy "the default branch only". Required reviewers would make every run wait for an approval. Do not define `ANTHROPIC_API_KEY` in it: it would replace the caller's in the prepare job only, and the agent job could not open the world. A misspelled `environment` gets a new, empty environment from GitHub, and the job stops for the missing credentials.
+Set the environment up for the agent alone: its credentials, and the deployment branch policy "the default branch only". Required reviewers would make every run wait for an approval. Do not define `ANTHROPIC_API_KEY` in it: it would replace the caller's in the prepare job only, and the agent job could not open the world. A misspelled `environment` gets a new, empty environment from GitHub, and the job stops for the missing credentials, as it does when the caller does not pass their names.
 
 The pull command's output goes to the job log, which is public for a public repository: it should print progress, not tenant data.
 
