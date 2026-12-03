@@ -58,9 +58,13 @@ export function repos(files: Record<string, string> = { 'src/app.ts': 'export {}
   const agent = join(root, 'agent')
   run(root, 'clone', '--quiet', origin, agent)
   const refresh = (): void => {
-    rmSync(fresh, { recursive: true, force: true })
+    rmSync(fresh, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     run(root, 'clone', '--quiet', origin, fresh)
+    // No automatic gc or maintenance after the check's fetches: git runs them detached, and a background process that
+    // still writes to .git/objects makes the next refresh fail with ENOTEMPTY.
+    run(fresh, 'config', 'gc.auto', '0')
+    run(fresh, 'config', 'maintenance.auto', 'false')
   }
   refresh()
-  return { root, origin, fresh, agent, base, refresh, cleanup: () => rmSync(root, { recursive: true, force: true }) }
+  return { root, origin, fresh, agent, base, refresh, cleanup: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
 }
