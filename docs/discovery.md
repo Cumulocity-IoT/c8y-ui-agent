@@ -31,6 +31,9 @@ The workbench reads these keys of `.c8y-agent/config.yml` and leaves the others 
 ```yaml
 world:
   file: test/mock/windy-dev.json     # relative to the repository
+  pull:                              # read by the workflow's context and prepare jobs, not here (workflow.md, The world)
+    command: pnpm run e2e:world:pull
+    environment: c8y-ui-agent-world
 e2e:
   root: test                         # e2e project directory (Cypress or Playwright)
   runner: cypress                    # cypress | playwright, when detection picks the wrong one

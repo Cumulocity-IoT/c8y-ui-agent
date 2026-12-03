@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -179,6 +180,16 @@ describe('check', () => {
     const report = agentRun(PR, { stale: 'c'.repeat(40) })
     expect(report.ok).toBe(true)
     expect(report.replaces).toBeUndefined()
+  })
+
+  it('rejects a commit that adds the pulled world, at its path or any other', () => {
+    const world = '{"managedObjects":[]}\n'
+    const blob = execFileSync('git', ['hash-object', '--stdin'], { input: world, encoding: 'utf8' }).trim()
+    commit(r.agent, { 'src/app.ts': 'fixed\n' })
+    expect(agentRun(PR, { world: { file: 'test/mock/w.json', blob } }).ok).toBe(true)
+    commit(r.agent, { 'test/mock/w.json': world, 'test/fixtures/copy.json': world })
+    const report = agentRun(PR, { world: { file: 'test/mock/w.json', blob } })
+    expect(report.violations.filter(v => v.rule === 'world').map(v => v.file)).toEqual(['test/mock/w.json', 'test/fixtures/copy.json'])
   })
 
   it('throws on invalid workflow inputs', () => {
