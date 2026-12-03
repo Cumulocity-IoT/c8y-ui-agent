@@ -1,6 +1,6 @@
 # The reusable workflow
 
-[`.github/workflows/run.yml`](../.github/workflows/run.yml) runs the agent on an issue of the calling repository: four jobs, and a fifth (prepare) for a repository that pulls its world from a tenant, each on a fresh runner, which pass data only as job outputs and artifacts (D2, D19). Nothing here has run on GitHub yet: the apply job needs the App ([github-app.md](github-app.md)).
+[`.github/workflows/run.yml`](../.github/workflows/run.yml) runs the agent on an issue of the calling repository: four jobs, and a fifth (prepare) for a repository that pulls its world from a tenant, each on a fresh runner, which pass data only as job outputs and artifacts (D2, D19). The first calling repository, `cumulocity-ui-toolkit`, ran it on December 3, 2026; how to use it there: [usage.md](usage.md).
 
 ## Calling it
 
