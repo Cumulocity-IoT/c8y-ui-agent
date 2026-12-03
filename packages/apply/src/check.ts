@@ -30,6 +30,11 @@ export interface CheckOptions {
    * the default branch and replaces the branch, if it is still at this commit.
    */
   stale?: string
+  /**
+   * The world the prepare job pulled (D8): its path in the repository and its git blob id. No commit may add it, at
+   * that path or any other.
+   */
+  world?: { file?: string, blob?: string }
   defaultBranch: string
   /** Where the default branch is in the checkout (default `origin/<defaultBranch>`). */
   defaultRef?: string
@@ -70,7 +75,7 @@ function validate(options: CheckOptions): void {
     throw new UsageError(`the issue or pull request number must be a positive integer, not ${options.number}`)
   if (!PLAYBOOK.test(options.playbook))
     throw new UsageError(`the playbook must be a lowercase name, not ${JSON.stringify(options.playbook)}`)
-  for (const [name, value] of [['base', options.base], ['stale branch head', options.stale]] as const) {
+  for (const [name, value] of [['base', options.base], ['stale branch head', options.stale], ['world blob', options.world?.blob]] as const) {
     if (value !== undefined && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value))
       throw new UsageError(`the ${name} must be a full commit id, not ${JSON.stringify(value)}`)
   }
@@ -157,6 +162,24 @@ function fetchBundle(run: Git, file: string, violations: Violation[]): string | 
   const [, ref] = heads[0]!.split(' ')
   run(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', '--force', file, `${ref}:${HEAD_REF}`])
   return resolve(run, HEAD_REF)
+}
+
+/** The pulled world in a commit: tenant data, which a pull request of a public repository would publish (D8). */
+function worldViolations(run: Git, base: string, head: string, files: string[], world: { file?: string, blob?: string }): Violation[] {
+  const violations: Violation[] = []
+  const file = world.file?.replace(/^\.\//, '')
+  if (file && files.includes(file))
+    violations.push({ rule: 'world', file, message: `${file} is the world pulled from the tenant: tenant data must not be committed` })
+  if (world.blob) {
+    for (const line of run(['rev-list', '--objects', `${base}..${head}`]).split('\n')) {
+      const space = line.indexOf(' ')
+      const id = space === -1 ? line : line.slice(0, space)
+      const path = space === -1 ? '' : line.slice(space + 1)
+      if (id === world.blob && path !== file)
+        violations.push({ rule: 'world', file: path || undefined, message: `${path || 'a commit'} has the content of the world pulled from the tenant: tenant data must not be committed` })
+    }
+  }
+  return violations
 }
 
 export function check(options: CheckOptions): CheckReport {
@@ -249,6 +272,8 @@ export function check(options: CheckOptions): CheckReport {
   const protect = protectList(run, defaultRef, violations)
   const allowAgentConfig = options.playbook === 'setup' && result?.pullRequest?.draft === true
   violations.push(...checkPaths(files, { protect, allowAgentConfig, workspaces: workspaceGlobs(run, defaultRef) }))
+  if (head && options.world)
+    violations.push(...worldViolations(run, options.base, head, files, options.world))
 
   return report({ result, head, commits, files, ...(replaces ? { replaces } : {}) })
 }

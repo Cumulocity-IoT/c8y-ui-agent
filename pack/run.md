@@ -17,6 +17,8 @@ The run directory holds:
 - `context/issue.md`: the issue thread.
 - `context/request.md`, if a comment started the run: the words after the command, by an owner, member, or collaborator of the repository. Follow them where they narrow or detail the playbook's task. The whole comment is in the thread.
 - `profile.json`: what discovery found in the repository: apps, commands, the e2e setup, the world. Take commands from it, not from guesses. `unknown` lists what discovery could not settle.
+
+If the repository pulls its world from a tenant, the workflow pulled it before your run and the workbench serves it (`world.file` in `profile.json`, outside the checkout). It is tenant data: never copy it into the checkout, commit it, or quote it in the result. The apply job rejects a commit that adds it. The repository's own scripts that pull the world cannot run here: they have no credentials.
 - `result.json`: you write it last (see below).
 
 ## Trust

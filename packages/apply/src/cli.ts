@@ -12,6 +12,8 @@ import { GitHub } from './github'
 import { listPlaybooks, PlaybookError, resolvePlaybook, runPrompt } from './playbook'
 import { parseResult } from './result'
 import { route, RouteError } from './route'
+import { openWorld, pullWorld, readWorld, sealWorld, worldBlob, WorldError, worldPath, worldPlan } from './world'
+import type { SealContext } from './world'
 
 const USAGE = `Usage:
   c8y-ui-apply route [--event <file>] [--event-name <name>]
@@ -28,6 +30,16 @@ const USAGE = `Usage:
   c8y-ui-apply playbook <name> --pack <dir> [--dir <checkout>] [--prompt <file>]
                                              one playbook; --prompt writes the run's system prompt; exit 3 and step
                                              output error when the repository cannot run it
+  c8y-ui-apply world plan [--dir <checkout>] whether world.pull of .c8y-agent/config.yml asks for a prepare job (D8):
+                                             step outputs pull and environment; exit 3 and step output error when invalid
+  c8y-ui-apply world pull --profile <file> [--dir <checkout>]
+                                             run world.pull.command with this environment (the tenant's credentials),
+                                             then check the world file the profile names
+  c8y-ui-apply world seal --profile <file> --out <file> [--dir <checkout>]
+                                             step outputs file and blob: the world's path and git blob id
+  c8y-ui-apply world open <sealed> --out <file>
+                                             the world, encrypted for this run (secret in C8Y_UI_AGENT_SEAL_SECRET,
+                                             GITHUB_REPOSITORY, GITHUB_RUN_ID), and back
   c8y-ui-apply check <options>               check result and bundle in a fresh checkout; no token
   c8y-ui-apply apply <options> --bot-login <login> [--run-url <url>] [--remove-label <label>]…
                                              check again, then push, open the pull request, label and comment;
@@ -38,6 +50,8 @@ Options of check and apply:
   --bundle <file>          its git bundle, if it made commits
   --base <sha>             the commit the run started from (from the workflow, not the agent job)
   --stale <sha>            the stale agent branch's head the run replaces (c8y-ui-apply context's output stale)
+  --world-file <path>      the pulled world's path, which no commit may add (c8y-ui-apply world seal's output file)
+  --world-blob <id>        its git blob id, which no commit may add at any path (output blob)
   --default-branch <name>  the repository's default branch
   --number <n>             the issue or pull request of the run
   --playbook <name>        the run's playbook
@@ -53,6 +67,8 @@ const { values, positionals } = parseArgs({
     'bundle': { type: 'string' },
     'base': { type: 'string' },
     'stale': { type: 'string' },
+    'world-file': { type: 'string' },
+    'world-blob': { type: 'string' },
     'default-branch': { type: 'string' },
     'default-ref': { type: 'string' },
     'number': { type: 'string' },
@@ -61,6 +77,7 @@ const { values, positionals } = parseArgs({
     'dir': { type: 'string' },
     'out': { type: 'string' },
     'pack': { type: 'string' },
+    'profile': { type: 'string' },
     'prompt': { type: 'string' },
     'bot-login': { type: 'string' },
     'run-url': { type: 'string' },
@@ -106,6 +123,7 @@ function checkOptions(): CheckOptions {
     bundleFile: values.bundle ? resolve(values.bundle) : undefined,
     base: required('base'),
     ...(values.stale ? { stale: values.stale } : {}),
+    ...(values['world-file'] || values['world-blob'] ? { world: { file: values['world-file'] || undefined, blob: values['world-blob'] || undefined } } : {}),
     defaultBranch: required('default-branch'),
     defaultRef: values['default-ref'],
     number: Number(required('number')),
@@ -260,8 +278,69 @@ async function main(): Promise<number> {
       out({ ok: applied.ok, error: applied.error, violations: applied.report.violations, pullRequest: applied.pullRequest, comment: applied.comment })
       return applied.ok ? 0 : 1
     }
+    case 'world':
+      return world(file)
     default:
       throw new UsageError(`unknown command ${command}\n\n${USAGE}`)
+  }
+}
+
+function sealContext(): SealContext {
+  return { secret: process.env.C8Y_UI_AGENT_SEAL_SECRET ?? '', repository: process.env.GITHUB_REPOSITORY ?? '', runId: process.env.GITHUB_RUN_ID ?? '' }
+}
+
+/** The prepare job's steps (D8). A WorldError is the repository's: a message and exit 1, or exit 3 for the plan. */
+function world(action: string | undefined): number {
+  const dir = resolve(values.dir ?? '.')
+  const file = (): string => worldPath(dir, JSON.parse(readFileSync(resolve(required('profile')), 'utf8')))
+  try {
+    switch (action) {
+      case 'plan': {
+        const plan = worldPlan(dir)
+        output('pull', String(plan !== undefined))
+        output('environment', plan?.environment ?? '')
+        out(plan ?? null)
+        return 0
+      }
+      case 'pull': {
+        const plan = worldPlan(dir)
+        if (!plan)
+          throw new WorldError('.c8y-agent/config.yml has no world.pull')
+        const world = file()
+        // The seal's secret never reaches the repository's command.
+        const { C8Y_UI_AGENT_SEAL_SECRET: _secret, ...env } = process.env
+        pullWorld({ dir, plan, world, env })
+        log(`pulled ${world}`)
+        return 0
+      }
+      case 'seal': {
+        const world = file()
+        writeFileSync(resolve(required('out')), sealWorld(readWorld(dir, world), sealContext()))
+        output('file', world.split('\\').join('/'))
+        output('blob', worldBlob(dir, world))
+        return 0
+      }
+      case 'open': {
+        const sealed = positionals[2]
+        if (!sealed)
+          throw new UsageError('world open needs the sealed file')
+        writeFileSync(resolve(required('out')), openWorld(readFileSync(resolve(sealed)), sealContext()), { mode: 0o600 })
+        return 0
+      }
+      default:
+        throw new UsageError(`world takes plan, pull, seal, or open\n\n${USAGE}`)
+    }
+  }
+  catch (error) {
+    if (!(error instanceof WorldError))
+      throw error
+    const message = error.message.replace(/[\r\n]+/g, ' ')
+    log(message)
+    if (action === 'plan') {
+      output('error', message)
+      return 3
+    }
+    return 1
   }
 }
 

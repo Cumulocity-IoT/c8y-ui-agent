@@ -2,6 +2,8 @@
 #
 #   filter   Does the event start a run, for which issue and playbook (c8y-ui-apply route)? No checkout.
 #   context  Read token: the playbook from the default branch, the issue thread as files, the base commit.
+#   prepare  Only with world.pull: the repository's command pulls the world from a tenant, in the environment that holds
+#            its credentials; the world goes on sealed for the run (D8). The agent job never gets the credentials.
 #   agent    No GitHub credential: Claude Code with the agent pack, the workbench, and the Web SDK knowledge server.
 #   apply    A fresh runner: checks the agent's result and bundle, then writes with an App token (docs/result.md).
 #
@@ -46,6 +48,9 @@ env:
   CLAUDE_CODE_VERSION: 2.1.323
   KNOWLEDGE_VERSION: 0.1.4
   NODE_VERSION: 24
+  # go-c8y-cli, which the UI SDK's pullWorld calls: a release at least 7 days old, checked against its checksum.
+  GO_C8Y_CLI_VERSION: 2.58.1
+  GO_C8Y_CLI_SHA256: 48d57420427789316ea6dcd8541117e8a487e7043f801534f70c97ca36ae5a7f
 
 jobs:
   filter:
@@ -119,9 +124,12 @@ jobs:
       playbook: ${{ needs.filter.outputs.playbook }}
       playbook-result: ${{ steps.playbook.outputs.result }}
       evidence: ${{ steps.playbook.outputs.evidence }}
-      error: ${{ steps.playbook.outputs.error }}
+      error: ${{ steps.playbook.outputs.error || steps.world.outputs.error }}
       base: ${{ steps.context.outputs.base || steps.default.outputs.sha }}
       stale: ${{ steps.context.outputs.stale }}
+      default-sha: ${{ steps.default.outputs.sha }}
+      world-pull: ${{ steps.world.outputs.pull }}
+      world-environment: ${{ steps.world.outputs.environment }}
       default-branch: ${{ github.event.repository.default_branch }}
     env:
       NUMBER: ${{ needs.filter.outputs.number }}
@@ -165,6 +173,15 @@ jobs:
           "$APPLY" playbook "$PLAYBOOK" --pack c8y-ui-agent/pack --dir repo --prompt "$RUNNER_TEMP/agent-context/system.md" > /dev/null || code=$?
           if [ "$code" -eq 3 ] && grep -q '^error=' "$GITHUB_OUTPUT"; then exit 0; fi
           if [ "$code" -ne 0 ] || ! grep -q '^result=' "$GITHUB_OUTPUT"; then exit "$((code == 0 ? 1 : code))"; fi
+      - name: Plan the world
+        id: world
+        if: steps.playbook.outputs.error == ''
+        # Exit 3 with the step output error: world.pull in .c8y-agent/config.yml is invalid; the apply job reports it.
+        run: |
+          code=0
+          "$APPLY" world plan --dir repo > /dev/null || code=$?
+          if [ "$code" -eq 3 ] && grep -q '^error=' "$GITHUB_OUTPUT"; then exit 0; fi
+          exit "$code"
       # Also after a playbook error: the base must match the agent branch, or the apply job rejects the report.
       - name: Write the issue thread
         id: context
@@ -176,15 +193,116 @@ jobs:
           "$APPLY" context --number "$NUMBER" --playbook "$PLAYBOOK" --default-sha "$DEFAULT_SHA" \
             --out "$RUNNER_TEMP/agent-context/context" ${COMMENT:+--comment "$COMMENT"} > /dev/null
       - uses: actions/upload-artifact@v7
-        if: steps.playbook.outputs.error == ''
+        if: steps.playbook.outputs.error == '' && steps.world.outputs.error == ''
         with:
           name: c8y-ui-agent-context
           path: ${{ runner.temp }}/agent-context
           retention-days: 7
 
-  agent:
+  prepare:
     needs: [filter, context]
-    if: needs.context.outputs.error == ''
+    if: needs.context.outputs.error == '' && needs.context.outputs.world-pull == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The environment that holds the tenant's credentials, named in world.pull on the default branch. Restrict it to
+    # the default branch: the job runs the default branch's code only.
+    environment: ${{ needs.context.outputs.world-environment }}
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      world-file: ${{ steps.seal.outputs.file }}
+      world-blob: ${{ steps.seal.outputs.blob }}
+    env:
+      VERSION: ${{ needs.filter.outputs.version }}
+    steps:
+      # The seal needs the model key: fail before the pull, with the agent job's message. The world environment must not
+      # define its own ANTHROPIC_API_KEY: it would replace the caller's here only, and the agent job could not open it.
+      - name: Check the model key
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: '[ -n "$KEY" ] || { echo "::error::The secret ANTHROPIC_API_KEY is not set: pass it in the caller''s secrets."; exit 1; }'
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.context.outputs.default-sha }}
+          path: repo
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://npm.pkg.github.com
+          scope: '@cumulocity-iot'
+          package-manager-cache: false   # no Actions cache: the agent job could write the caches this job reads
+      - name: Install the repository's dependencies
+        working-directory: repo
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          corepack enable
+          if [ -f pnpm-lock.yaml ]; then
+            pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+            npm ci
+          else
+            echo "::error::No pnpm-lock.yaml or package-lock.json at the repository's root: the agent supports pnpm and npm."
+            exit 1
+          fi
+      - name: Install the agent's tools and go-c8y-cli
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          npm install --ignore-scripts --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/tools" \
+            "@cumulocity-iot/c8y-ui-workbench@$VERSION" "@cumulocity-iot/c8y-ui-apply@$VERSION"
+          # Only the two tools on the PATH, not their dependencies' binaries (c8y-ui): the repository's own stay first.
+          mkdir -p "$RUNNER_TEMP/bin"
+          for tool in c8y-ui-workbench c8y-ui-apply; do
+            ln -s "$RUNNER_TEMP/tools/node_modules/.bin/$tool" "$RUNNER_TEMP/bin/$tool"
+          done
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # Not the setup action: it restores c8y from an Actions cache, which the agent job can write.
+          name="c8y_${GO_C8Y_CLI_VERSION}_linux_amd64"
+          curl -fsSL -o "$RUNNER_TEMP/c8y.tar.gz" "https://github.com/reubenmiller/go-c8y-cli/releases/download/v${GO_C8Y_CLI_VERSION}/${name}.tar.gz"
+          echo "$GO_C8Y_CLI_SHA256  $RUNNER_TEMP/c8y.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/c8y"
+          tar -xzf "$RUNNER_TEMP/c8y.tar.gz" -C "$RUNNER_TEMP/c8y" "$name/bin/c8y"
+          echo "$RUNNER_TEMP/c8y/$name/bin" >> "$GITHUB_PATH"
+      - name: Profile
+        working-directory: repo
+        run: c8y-ui-workbench profile > "$RUNNER_TEMP/profile.json"
+      # The credentials only in this step: the environment's secrets, under names of their own, so the repository's CI
+      # credentials (C8Y_HOST, ...) never stand in for missing ones. Secrets, not variables: a step's environment is in
+      # the public log, and secrets are masked there. Mapped to the names go-c8y-cli reads.
+      - name: Pull the world
+        working-directory: repo
+        timeout-minutes: 10
+        env:
+          C8Y_HOST: ${{ secrets.C8Y_UI_AGENT_HOST }}
+          C8Y_TENANT: ${{ secrets.C8Y_UI_AGENT_TENANT }}
+          C8Y_USER: ${{ secrets.C8Y_UI_AGENT_USER }}
+          C8Y_PASSWORD: ${{ secrets.C8Y_UI_AGENT_PASSWORD }}
+          C8Y_TOKEN: ${{ secrets.C8Y_UI_AGENT_TOKEN }}
+          C8Y_SETTINGS_DEFAULTS_DRY: 'false'
+        run: c8y-ui-apply world pull --dir . --profile "$RUNNER_TEMP/profile.json" > /dev/null
+      - name: Seal the world for this run
+        id: seal
+        working-directory: repo
+        env:
+          C8Y_UI_AGENT_SEAL_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/world"
+          c8y-ui-apply world seal --dir . --profile "$RUNNER_TEMP/profile.json" --out "$RUNNER_TEMP/world/world.sealed" > /dev/null
+      - uses: actions/upload-artifact@v7
+        with:
+          name: c8y-ui-agent-world
+          path: ${{ runner.temp }}/world/world.sealed
+          if-no-files-found: error
+          retention-days: 1
+
+  agent:
+    needs: [filter, context, prepare]
+    # Also without a prepare job (skipped): a repository without world.pull.
+    if: ${{ !cancelled() && needs.context.result == 'success' && needs.context.outputs.error == '' && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     runs-on: ubuntu-latest
     # The agent's step has the input's minutes; the job 30 more, so a stopped agent's commits are still bundled.
     timeout-minutes: 180
@@ -202,11 +320,12 @@ jobs:
       PLAYBOOK: ${{ needs.context.outputs.playbook }}
       BASE: ${{ needs.context.outputs.base }}
       VERSION: ${{ needs.filter.outputs.version }}
+      WORLD_PULL: ${{ needs.context.outputs.world-pull }}
     steps:
       - name: Check the model key
         env:
           KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: '[ -n "$KEY" ] || { echo "::error::The secret ANTHROPIC_API_KEY is not set: pass it with secrets: inherit."; exit 1; }'
+        run: '[ -n "$KEY" ] || { echo "::error::The secret ANTHROPIC_API_KEY is not set: pass it in the caller''s secrets."; exit 1; }'
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.context.outputs.base }}
@@ -258,6 +377,19 @@ jobs:
             ln -s "$RUNNER_TEMP/tools/node_modules/.bin/$tool" "$RUNNER_TEMP/bin/$tool"
           done
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        if: env.WORLD_PULL == 'true'
+        with:
+          name: c8y-ui-agent-world
+          path: ${{ runner.temp }}/world
+      # Outside the checkout, so the world cannot end up in a commit.
+      - name: Open the world
+        if: env.WORLD_PULL == 'true'
+        env:
+          C8Y_UI_AGENT_SEAL_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          c8y-ui-apply world open "$RUNNER_TEMP/world/world.sealed" --out "$RUNNER_TEMP/world/world.json" > /dev/null
+          rm "$RUNNER_TEMP/world/world.sealed"
       - name: Prepare the run
         working-directory: repo
         run: |
@@ -266,12 +398,14 @@ jobs:
           git config user.name 'c8y-ui-agent[bot]'
           git config user.email 'c8y-ui-agent[bot]@users.noreply.github.com'
           mkdir -p "$run/screenshots"
-          c8y-ui-workbench profile > "$run/profile.json"
+          world=()
+          if [ "$WORLD_PULL" = true ]; then world=(--world "$RUNNER_TEMP/world/world.json"); fi
+          c8y-ui-workbench profile "${world[@]}" > "$run/profile.json"
           # The servers' names are part of the pack: the verifier's tool list uses them.
-          RUN="$run" REPO="$PWD" TOOLS="$RUNNER_TEMP/bin" node -e '
-            const { RUN, REPO, TOOLS } = process.env
+          RUN="$run" REPO="$PWD" TOOLS="$RUNNER_TEMP/bin" WORLD="${world[1]:-}" node -e '
+            const { RUN, REPO, TOOLS, WORLD } = process.env
             require("node:fs").writeFileSync(`${RUN}/mcp.json`, JSON.stringify({ mcpServers: {
-              "c8y-ui-workbench": { command: `${TOOLS}/c8y-ui-workbench`, args: ["--repo", REPO, "--screenshots", `${RUN}/screenshots`] },
+              "c8y-ui-workbench": { command: `${TOOLS}/c8y-ui-workbench`, args: ["--repo", REPO, "--screenshots", `${RUN}/screenshots`, ...(WORLD ? ["--world", WORLD] : [])] },
               "c8y-web-sdk-knowledge": { command: `${TOOLS}/c8y-web-sdk-knowledge-mcp`, args: [] },
             } }, null, 2))'
           # Claude Code reads no project settings here (--setting-sources user), so the repository's skills come in as
@@ -370,8 +504,9 @@ jobs:
           retention-days: 30   # a rejected result's commits stay here
 
   apply:
-    needs: [filter, context, agent]
-    # Also after a failed or skipped agent job: a missing result.json and a playbook error get a status comment too.
+    needs: [filter, context, prepare, agent]
+    # Also after a failed or skipped agent job: a missing result.json, a playbook error, and a failed world pull get a
+    # status comment too.
     # Not after an agent job that a newer trigger cancelled while it waited: that run reports instead.
     if: ${{ !cancelled() && needs.context.result == 'success' && needs.agent.result != 'cancelled' }}
     runs-on: ubuntu-latest
@@ -387,6 +522,8 @@ jobs:
       STALE: ${{ needs.context.outputs.stale }}
       DEFAULT_BRANCH: ${{ needs.context.outputs.default-branch }}
       ERROR: ${{ needs.context.outputs.error }}
+      WORLD_FILE: ${{ needs.prepare.outputs.world-file }}
+      WORLD_BLOB: ${{ needs.prepare.outputs.world-blob }}
       TRIGGER: ${{ needs.filter.outputs.trigger }}
       VERSION: ${{ needs.filter.outputs.version }}
     steps:
@@ -423,16 +560,21 @@ jobs:
             const summary = `**The agent cannot run \`${PLAYBOOK}\`:** ${ERROR}`.slice(0, 60000)
             require("node:fs").writeFileSync(process.argv[1], JSON.stringify({ version: 1, outcome: "failed", summary }))
           ' "$RUNNER_TEMP/agent/result.json"
+      - name: Report the failed world pull
+        if: needs.context.outputs.error == '' && (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        run: |
+          mkdir -p "$RUNNER_TEMP/agent"
+          echo '{ "version": 1, "outcome": "failed", "summary": "**The world could not be pulled from the tenant** (world.pull in .c8y-agent/config.yml), so the agent did not run. See the prepare job of the run." }' > "$RUNNER_TEMP/agent/result.json"
       - id: check
         continue-on-error: true   # a crash leaves ok unset: the report token and apply still run
         run: |
           "$RUNNER_TEMP/apply/node_modules/.bin/c8y-ui-apply" check --dir repo \
             --result "$RUNNER_TEMP/agent/result.json" --bundle "$RUNNER_TEMP/agent/agent.bundle" \
-            --base "$BASE" ${STALE:+--stale "$STALE"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
+            --base "$BASE" ${STALE:+--stale "$STALE"} ${WORLD_FILE:+--world-file "$WORLD_FILE"} ${WORLD_BLOB:+--world-blob "$WORLD_BLOB"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
             ${PLAYBOOK_RESULT:+--playbook-result "$PLAYBOOK_RESULT"} > /dev/null
       # A passed check gets a token that can push; anything else only a token that can comment and label.
       - id: write
-        if: steps.check.outputs.ok == 'true' && needs.context.outputs.error == ''
+        if: steps.check.outputs.ok == 'true' && needs.context.outputs.error == '' && needs.prepare.result != 'failure' && needs.prepare.result != 'cancelled'
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ secrets.C8Y_UI_AGENT_CLIENT_ID }}
@@ -441,7 +583,7 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - id: report
-        if: steps.check.outputs.ok != 'true' || needs.context.outputs.error != ''
+        if: steps.check.outputs.ok != 'true' || needs.context.outputs.error != '' || needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled'
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ secrets.C8Y_UI_AGENT_CLIENT_ID }}
@@ -459,6 +601,6 @@ jobs:
           if [ "$TRIGGER" = label ]; then remove=(--remove-label "agent:$PLAYBOOK"); fi
           "$RUNNER_TEMP/apply/node_modules/.bin/c8y-ui-apply" apply --dir repo \
             --result "$RUNNER_TEMP/agent/result.json" --bundle "$RUNNER_TEMP/agent/agent.bundle" \
-            --base "$BASE" ${STALE:+--stale "$STALE"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
+            --base "$BASE" ${STALE:+--stale "$STALE"} ${WORLD_FILE:+--world-file "$WORLD_FILE"} ${WORLD_BLOB:+--world-blob "$WORLD_BLOB"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
             ${PLAYBOOK_RESULT:+--playbook-result "$PLAYBOOK_RESULT"} \
             --bot-login "$SLUG[bot]" --run-url "$RUN_URL" "${remove[@]}" > /dev/null

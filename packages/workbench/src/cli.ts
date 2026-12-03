@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // c8y-ui-workbench: the MCP server (default), or its tools from a shell.
+import { statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { check } from './check'
@@ -62,9 +63,16 @@ const { values, positionals } = parseArgs({
   },
 })
 
-/** The profile, with an explicit e2e root as its input: the config pattern, login mode and world follow it. */
+/**
+ * The profile, with an explicit e2e root as its input: the config pattern, login mode and world follow it. An explicit
+ * world replaces the detected one (the agent job's world, pulled by the prepare job outside the checkout).
+ */
 function profile(): Profile {
-  return discover(resolve(values.repo ?? '.'), { e2eRoot: values['e2e-root'] })
+  const repo = resolve(values.repo ?? '.')
+  const found = discover(repo, { e2eRoot: values['e2e-root'] })
+  if (!values.world)
+    return found
+  return { ...found, world: { file: values.world, exists: statSync(resolve(repo, values.world), { throwIfNoEntry: false })?.isFile() === true }, unknown: found.unknown.filter(field => field !== 'world') }
 }
 
 function target(p: Profile = profile()): Target {
