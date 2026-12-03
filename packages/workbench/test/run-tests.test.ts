@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { runTests, testRunner } from '../src/tests'
+import { ensureRunner, runTests, testRunner } from '../src/tests'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -30,6 +30,29 @@ describe('runTests', () => {
     })
     expect(run).toMatchObject({ outcome: 'error', runner: 'cypress', error: expect.stringContaining('missing.json not found') })
     expect(Date.now() - started).toBeLessThan(5000)
+  })
+})
+
+describe('ensureRunner', () => {
+  it('installs the runner\'s binary or browser once per runner and e2e root, and again after a failure', async () => {
+    const dir = repo()
+    const calls = join(dir, 'calls')
+    const fake = join(dir, 'fake-pnpm')
+    // Fails when the file "fail" exists, else records its arguments and directory.
+    writeFileSync(fake, `#!/bin/sh\n[ -f "${dir}/fail" ] && { echo boom >&2; exit 1; }\necho "$PWD $*" >> "${calls}"\n`)
+    chmodSync(fake, 0o755)
+    const root = repo()
+    await ensureRunner('cypress', root, () => {}, undefined, fake)
+    await ensureRunner('cypress', root, () => {}, undefined, fake)
+    await ensureRunner('playwright', root, () => {}, undefined, fake)
+    const lines = readFileSync(calls, 'utf8').trim().split('\n').map(line => line.split(' ').slice(1).join(' '))
+    expect(lines).toEqual(['exec cypress install', 'exec playwright install chromium'])
+    const other = repo()
+    writeFileSync(join(dir, 'fail'), '')
+    await expect(ensureRunner('cypress', other, () => {}, undefined, fake)).rejects.toThrow(/exec cypress install failed \(1\): boom/)
+    rmSync(join(dir, 'fail'))
+    await ensureRunner('cypress', other, () => {}, undefined, fake)
+    expect(existsSync(calls) && readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(3)
   })
 })
 
