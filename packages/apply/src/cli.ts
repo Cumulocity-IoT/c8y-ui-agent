@@ -7,7 +7,8 @@ import { acknowledgment } from './acknowledge'
 import { apply } from './apply'
 import { bundle } from './bundle'
 import { check, PLAYBOOK, UsageError } from './check'
-import type { CheckOptions } from './check'
+import type { AgentStop, CheckOptions } from './check'
+import { deadline } from './deadline'
 import { resolvePullRequest, startsReview, writeContext } from './context'
 import { GitHub } from './github'
 import { listPlaybooks, PlaybookError, resolvePlaybook, runPrompt } from './playbook'
@@ -37,7 +38,8 @@ const USAGE = `Usage:
                                              it cannot run: the context job's result, the target error (acknowledge
                                              job); App token in GH_TOKEN, repository in GITHUB_REPOSITORY
   c8y-ui-apply validate <result.json>        check result.json (for the agent; exit 1 with the errors)
-  c8y-ui-apply bundle --base <sha> --out <file> [--dir <checkout>]
+  c8y-ui-apply deadline --timeout-minutes <n>  the agent step's limit: seconds for timeout and the deadline (UTC), on one line
+  c8y-ui-apply bundle --base <sha> --out <file> [--dir <checkout>] [--wip]
                                              the agent's commits since the base as a git bundle
   c8y-ui-apply playbooks --pack <dir> [--dir <checkout>]
                                              the playbooks the repository can run (docs/pack.md)
@@ -55,9 +57,11 @@ const USAGE = `Usage:
                                              the world, encrypted for this run (secret in C8Y_UI_AGENT_SEAL_SECRET,
                                              GITHUB_REPOSITORY, GITHUB_RUN_ID), and back
   c8y-ui-apply check <options>               check result and bundle in a fresh checkout; no token
-  c8y-ui-apply apply <options> --bot-login <login> [--run-url <url>] [--remove-label <label>]… [--report <n>]
+  c8y-ui-apply apply <options> --bot-login <login> [--run-url <url>] [--remove-label <label>]… [--report <n>] [--not-started]
                                              check again, then push, open the pull request, reply, label and comment;
                                              --report: the pull request for the status comment (default: the issue);
+                                             --not-started: the agent never ran (playbook error, world pull): the
+                                             not-started comment, and no state labels;
                                              token in GH_TOKEN, repository in GITHUB_REPOSITORY
 
 Options of check and apply:
@@ -73,6 +77,10 @@ Options of check and apply:
   --playbook-result <r>    its result from c8y-ui-apply playbook: pull-request or comment (comment allows no pull request)
   --dir <checkout>         the fresh checkout, with fetch-depth 0 (default: the working directory)
   --default-ref <ref>      the default branch in the checkout (default: origin/<default-branch>)
+  --agent-exit <code>      exit code of the agent's command, for the message when result.json is missing;
+                           --agent-seconds <n> how long it ran
+  --agent-result <type>    subtype of Claude Code's result event (error_max_budget_usd, …), for the same message
+  --timeout-minutes <n>    the workflow's timeout-minutes, and --max-budget-usd <n> its budget, for the same message
 `
 
 const { values, positionals } = parseArgs({
@@ -89,6 +97,13 @@ const { values, positionals } = parseArgs({
     'number': { type: 'string' },
     'playbook': { type: 'string' },
     'playbook-result': { type: 'string' },
+    'agent-exit': { type: 'string' },
+    'agent-result': { type: 'string' },
+    'timeout-minutes': { type: 'string' },
+    'max-budget-usd': { type: 'string' },
+    'agent-seconds': { type: 'string' },
+    'wip': { type: 'boolean' },
+    'not-started': { type: 'boolean' },
     'dir': { type: 'string' },
     'out': { type: 'string' },
     'pack': { type: 'string' },
@@ -137,6 +152,23 @@ function required(name: keyof typeof values): string {
   return value
 }
 
+/**
+ * How the agent's step ended. The exit code and the result subtype come from the agent job, which the agent controls:
+ * they only choose a message, and anything unexpected is dropped instead of failing the apply job.
+ */
+function agentStop(): AgentStop {
+  const exit = values['agent-exit'] ?? ''
+  const result = values['agent-result'] ?? ''
+  const number = (value = ''): number | undefined => /^\d{1,6}(?:\.\d{1,2})?$/.test(value) ? Number(value) : undefined
+  return {
+    ...(/^\d{1,3}$/.test(exit) ? { exit: Number(exit) } : {}),
+    ...(/^\d{1,6}$/.test(values['agent-seconds'] ?? '') ? { seconds: Number(values['agent-seconds']) } : {}),
+    ...(/^[a-z_]{1,40}$/.test(result) ? { result } : {}),
+    ...(number(values['timeout-minutes']) === undefined ? {} : { timeoutMinutes: number(values['timeout-minutes']) }),
+    ...(number(values['max-budget-usd']) === undefined ? {} : { budgetUsd: number(values['max-budget-usd']) }),
+  }
+}
+
 function checkOptions(): CheckOptions {
   return {
     dir: resolve(values.dir ?? '.'),
@@ -150,6 +182,7 @@ function checkOptions(): CheckOptions {
     number: Number(required('number')),
     playbook: required('playbook'),
     playbookResult: values['playbook-result'] as CheckOptions['playbookResult'],
+    agent: agentStop(),
   }
 }
 
@@ -285,8 +318,17 @@ async function main(): Promise<number> {
         log(error)
       return 1
     }
+    case 'deadline': {
+      const limits = deadline(required('timeout-minutes'))
+      process.stdout.write(`${limits.seconds} ${limits.deadline}\n`)
+      return 0
+    }
     case 'bundle': {
-      const result = bundle({ dir: resolve(values.dir ?? '.'), base: required('base'), file: resolve(required('out')) })
+      const result = bundle({ dir: resolve(values.dir ?? '.'), base: required('base'), file: resolve(required('out')), wip: values.wip === true })
+      if (result.wip?.committed)
+        log('the changes to tracked files are in the bundle as a wip commit')
+      else if (result.wip)
+        log(`no wip commit: ${result.wip.reason}`)
       if (result.uncommitted.length > 0)
         log(`not in the bundle, because not committed: ${result.uncommitted.join(', ')}`)
       out(result)
@@ -347,6 +389,7 @@ async function main(): Promise<number> {
         runUrl: values['run-url'],
         removeLabels,
         ...(values.report ? { report: positive('report') } : {}),
+        ...(values['not-started'] ? { notStarted: true } : {}),
         log,
       })
       if (applied.pullRequest)

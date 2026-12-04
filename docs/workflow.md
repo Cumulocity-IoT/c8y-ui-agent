@@ -43,7 +43,7 @@ Pin an exact release tag while the version is 0.x (CONTRIBUTING.md). The permiss
 | `model` | `claude-opus-5-5` | The orchestrator's and the developer's model; the verifier uses `sonnet` |
 | `rounds` | `3` | Develop-and-prove rounds of a playbook |
 | `max-budget-usd` | `10` | Model spend limit of one run (Claude Code `--max-budget-usd`) |
-| `timeout-minutes` | `60` | Time limit of the agent's step, at most 150. The job has 180 minutes, so a stopped agent's commits are still bundled and reported. |
+| `timeout-minutes` | `60` | Time limit of the agent's step: a whole number from 2 to 150, else the agent does not start. The agent gets a minute less, and the deadline in its task. The job has 180 minutes, so a stopped agent's work is still bundled and reported. |
 | `package-version` | The release at the workflow's commit | The packages' version, for testing the workflow from a branch |
 
 | Secret | Used by |
@@ -112,10 +112,10 @@ The pull command's output goes to the job log, which is public for a public repo
   - `--setting-sources user` and `--strict-mcp-config`: the repository's `.claude/settings.json`, hooks, and `.mcp.json` do not load. The MCP servers are the workbench and the knowledge server, named as the pack expects.
   - `--plugin-dir` loads the pack, and a second plugin, `repository`, with the skills of `.claude/skills/` and `.c8y-agent/skills/`. Project skills do not load with `--setting-sources user` (verified with Claude Code 2.1.323); plugin skills do, as `repository:<skill>`.
   - `--permission-mode dontAsk` with the allowed tools: the shell, file tools, subagents, skills, and the two MCP servers. Web fetch and web search are not allowed.
-  - `--max-budget-usd` and the step's `timeout-minutes` from the inputs.
+  - `--max-budget-usd` and the step's `timeout-minutes` from the inputs. Inside the step, `timeout` stops Claude Code a minute before the step's limit (`c8y-ui-apply deadline`), so the step still records the exit code: 124 at the limit, 137 if Claude Code was still running 30 seconds later and was killed. The task's `Deadline` is that moment, also in `C8Y_UI_AGENT_DEADLINE` for the pack's clock hook ([pack.md](pack.md#hooks)).
   - Without the workflow command files (`GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY`) in its environment. Only the four tools' binaries are added to the `PATH`.
-- **After the agent:** the job summary gets the outcome, turns, cost, and duration; the transcript stays on the runner, because it can hold anything the agent read. `c8y-ui-apply bundle` packs the commits. If `result.json` or a commit contains the model key, nothing is uploaded: a check against a careless result, not a boundary, because the agent controls this runner.
-- **Failures:** an agent step that fails or runs out of time still gets its commits bundled; without `result.json`, the apply job reports the run as failed. A failed install or a job timeout leaves no artifact, with the same report.
+- **After the agent:** the job summary gets the outcome, turns, cost, and duration; the transcript stays on the runner, because it can hold anything the agent read. The job's outputs `exit` (the agent's exit code), `seconds` (how long it ran), and `result` (the subtype of Claude Code's result event, such as `error_max_budget_usd`) go to the apply job, which names the cause when `result.json` is missing. The agent controls this runner, so they choose a message only, and `c8y-ui-apply` drops values it does not expect. `c8y-ui-apply bundle` packs the commits. Without `result.json` it gets `--wip`: the agent's uncommitted changes to tracked files become one more commit, `wip: …`, so the artifact keeps them, unless the run already has the 50 commits a bundle may hold. Untracked files stay out. The check for the model key runs after it, on every commit. If `result.json` or a commit contains the model key, nothing is uploaded: a check against a careless result, not a boundary, because the agent controls this runner.
+- **Failures:** an agent step that fails or runs out of time still gets its commits bundled; without `result.json`, the apply job reports the run as failed, with the cause: the time limit, the budget, the turn limit, or the exit code. A 137 before the limit is reported as a kill, for example out of memory, not as the time limit. A failed install or a job timeout leaves no artifact, with the same report.
 
 ## Versions
 

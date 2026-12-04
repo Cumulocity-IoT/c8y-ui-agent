@@ -266,3 +266,23 @@ Rejected:
 - Rejecting the result when a reply names an unknown comment: the code change is fine, and a lost reply is listed in the status comment.
 
 Decided on 2026-12-04.
+
+## D23: The agent knows its deadline, a stopped run says why, and each playbook keeps its status comment
+
+On cumulocity-ui-toolkit#130, a `fix` run was asked to fix accessibility in 13 packages in one pull request. The agent worked on the first package for 60 minutes; the step's time limit stopped it during a Cypress run, with 8 changed files uncommitted and no `result.json`. The apply job rejected the run with "the run wrote no result.json", replaced the `triage` answer in the status comment with that line, and added `agent:failed` next to the triage's `agent:done`. Nothing said that time ran out, and the uncommitted work was not in the artifact.
+
+- **Deadline:** the task names it, and the pack's clock hook (PostToolUse) adds the minutes left to the agent's context from 20 minutes before it. `run.md` asks the agent to plan for it, to do a part of a large task well instead of all of it halfway, and near the deadline to commit what is done and write a draft result with what is left.
+- **The workflow stops the agent itself:** `timeout` a minute before the step's limit, so the step records exit code 124; a step timeout of GitHub Actions leaves no exit code. The agent job passes the exit code, the run time, and the subtype of Claude Code's result event to the apply job, whose message names the time limit, the budget, the turn limit, a kill, or the exit code. 137 counts as the time limit only when the agent ran until it: the out-of-memory killer sends the same signal. These come from the runner the agent controls, so they choose a message only, from values `c8y-ui-apply` expects.
+- **Unfinished work is kept:** without `result.json`, `c8y-ui-apply bundle --wip` commits the changes to tracked files as `wip: …`, so the artifact holds them, unless the run has the 50 commits a bundle may hold. It is never pushed: a run without `result.json` is rejected. Untracked files stay out, because they are mostly build and test output.
+- **One status comment per playbook:** the marker names the playbook (`<!-- c8y-ui-agent:status:fix -->`). A later run of the same playbook edits its comment; another playbook's answer stays. Comments with the old marker are left alone.
+- **`agent:done` and `agent:failed` exclude each other:** the last run's stays. Before, labels added up, and a failed run left `agent:done` of an earlier one.
+- **A command whose agent never started is not a run:** an unknown or switched-off playbook, an invalid `world.pull`, or a failed world pull reports in one comment of its own (`<!-- c8y-ui-agent:not-started -->`) and changes no state labels. Per playbook, `@c8y-ui-agent please` would add a comment per word and replace `agent:done` with `agent:failed`.
+
+Rejected:
+
+- Splitting a large task into several runs automatically: which split fits is the maintainer's decision, and the agent cannot start runs (D16).
+- Committing untracked files too: build output and screenshots would bloat the artifact, and the agent stages files by name for the same reason.
+- A status comment per run: a comment per retry floods the thread; the run's link is in the comment.
+- Clearing every state label on a failed run: `agent:needs-info` and `agent:not-runtime-verified` can still be true after a failed rework round.
+
+Decided on 2026-12-04.
