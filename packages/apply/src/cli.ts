@@ -3,11 +3,12 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { acknowledgment } from './acknowledge'
 import { apply } from './apply'
 import { bundle } from './bundle'
 import { check, PLAYBOOK, UsageError } from './check'
 import type { CheckOptions } from './check'
-import { resolvePullRequest, writeContext } from './context'
+import { resolvePullRequest, startsReview, writeContext } from './context'
 import { GitHub } from './github'
 import { listPlaybooks, PlaybookError, resolvePlaybook, runPrompt } from './playbook'
 import { parseResult } from './result'
@@ -21,17 +22,20 @@ const USAGE = `Usage:
                                              whether the event starts a run (filter job; default: GITHUB_EVENT_PATH,
                                              GITHUB_EVENT_NAME); step outputs run, number, playbook, trigger, comment,
                                              pull-request (a command on a pull request), subject (its node id)
-  c8y-ui-apply target --pull-request <n>     the issue and playbook of the agent's pull request (context job): step
+  c8y-ui-apply target --pull-request <n> [--trigger <trigger> --comment <id>]
+                                             the issue and playbook of the agent's pull request (context job): step
                                              outputs number and playbook; exit 3 and step output error for another one;
-                                             read token in GH_TOKEN, repository in GITHUB_REPOSITORY
+                                             step output duplicate for a line comment whose review starts the run with
+                                             another command; read token in GH_TOKEN, repository in GITHUB_REPOSITORY
   c8y-ui-apply context --number <n> --playbook <name> --default-sha <sha> --out <dir>
                        [--comment <id> --trigger <trigger>] [--pull-request <n>]
                                              the issue thread, the open pull request, and the request as files, and the
                                              run's base (context job); step outputs base, rework, stale, pull-request;
                                              read token in GH_TOKEN, repository in GITHUB_REPOSITORY
-  c8y-ui-apply acknowledge --subject <node id> | --number <n> --error <text> [--run-url <url>]
-                                             react with eyes to the command that started the run, or answer a command
-                                             that cannot run (acknowledge job); App token in GH_TOKEN
+  c8y-ui-apply acknowledge --context <result> --number <n> [--subject <node id>] [--error <text>] [--run-url <url>]
+                                             react with eyes to the command that started the run, or comment on <n> why
+                                             it cannot run: the context job's result, the target error (acknowledge
+                                             job); App token in GH_TOKEN, repository in GITHUB_REPOSITORY
   c8y-ui-apply validate <result.json>        check result.json (for the agent; exit 1 with the errors)
   c8y-ui-apply bundle --base <sha> --out <file> [--dir <checkout>]
                                              the agent's commits since the base as a git bundle
@@ -102,6 +106,7 @@ const { values, positionals } = parseArgs({
     'report': { type: 'string' },
     'subject': { type: 'string' },
     'error': { type: 'string' },
+    'context': { type: 'string' },
     'help': { type: 'boolean', short: 'h' },
   },
 })
@@ -195,11 +200,18 @@ async function main(): Promise<number> {
     }
     case 'target': {
       const { github: client, repository } = github()
-      const target = await resolvePullRequest(client, positive('pull-request'), repository)
+      const pull = positive('pull-request')
+      const target = await resolvePullRequest(client, pull, repository)
       if (!target.ok) {
         output('error', target.error)
         log(target.error)
         return 3
+      }
+      if (values.trigger === 'review-comment' && !(await startsReview(client, pull, positive('comment')))) {
+        const reason = 'another command of the same review starts the run'
+        output('duplicate', reason)
+        log(`no run: ${reason}`)
+        return 0
       }
       output('number', String(target.number))
       output('playbook', target.playbook)
@@ -208,17 +220,22 @@ async function main(): Promise<number> {
     }
     case 'acknowledge': {
       const { github: client } = github()
-      if (values.subject) {
-        if (!/^[\w=-]{1,100}$/.test(values.subject))
-          throw new UsageError(`--subject must be a node id, not ${values.subject}`)
-        await client.react(values.subject, 'EYES')
+      if (values.subject && !/^[\w=-]{1,100}$/.test(values.subject))
+        throw new UsageError(`--subject must be a node id, not ${values.subject}`)
+      const answer = acknowledgment({
+        context: required('context'),
+        ...(values.subject ? { subject: values.subject } : {}),
+        ...(values.error ? { refused: values.error } : {}),
+        ...(values['run-url'] ? { runUrl: values['run-url'] } : {}),
+      })
+      if (answer && 'react' in answer) {
+        await client.react(answer.react, 'EYES')
         log('reacted with eyes')
-        return 0
       }
-      const error = required('error').replace(/[\r\n]+/g, ' ')
-      const link = values['run-url'] ? `\n\n<sub>[Run](${values['run-url']})</sub>` : ''
-      await client.createComment(positive('number'), `**The agent did not start:** ${error}${link}`)
-      log('answered: the run did not start')
+      else if (answer) {
+        await client.createComment(positive('number'), answer.comment)
+        log('answered: the run did not start')
+      }
       return 0
     }
     case 'context': {

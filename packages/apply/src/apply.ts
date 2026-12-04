@@ -87,12 +87,18 @@ async function postReplies(options: ApplyOptions, branch: string, replies: NonNu
     return [`${all}: ${oneLine((error as Error).message)}`]
   }
   const missed: string[] = []
+  const answered = new Set<number>()
   for (const reply of replies) {
     const thread = first.get(reply.comment)
     if (thread === undefined) {
       missed.push(`comment ${reply.comment}: not a review comment of #${open.number}`)
       continue
     }
+    if (answered.has(thread)) {
+      missed.push(`comment ${reply.comment}: its thread has a reply already`)
+      continue
+    }
+    answered.add(thread)
     try {
       await options.github.replyToReviewComment(open.number, thread, reply.body)
     }

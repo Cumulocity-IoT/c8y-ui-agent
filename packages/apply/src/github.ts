@@ -59,8 +59,12 @@ export interface ReviewComment extends Comment {
   path?: string
   line?: number | null
   in_reply_to_id?: number
+  pull_request_review_id?: number | null
 }
-/** A review thread from GraphQL: REST has no resolved state. Comment ids are the REST ids. */
+/**
+ * A review thread from GraphQL: REST has no resolved state. Comment ids are the REST ids, from `fullDatabaseId`: review
+ * comment ids passed 2^31, beyond GraphQL's `Int` that `databaseId` returns.
+ */
 export interface ReviewThread {
   isResolved: boolean
   isOutdated: boolean
@@ -69,7 +73,7 @@ export interface ReviewThread {
   originalLine?: number | null
   comments: {
     totalCount: number
-    nodes: Array<{ databaseId: number, author?: { login: string } | null, authorAssociation?: string, body?: string, createdAt?: string, diffHunk?: string }>
+    nodes: Array<{ fullDatabaseId: string | number, author?: { login: string } | null, authorAssociation?: string, body?: string, createdAt?: string, diffHunk?: string }>
   }
 }
 
@@ -83,7 +87,7 @@ const THREADS = `query($owner: String!, $name: String!, $number: Int!, $cursor: 
         pageInfo { hasNextPage endCursor }
         nodes {
           isResolved isOutdated path line originalLine
-          comments(first: 50) { totalCount nodes { databaseId author { login } authorAssociation body createdAt diffHunk } }
+          comments(first: 50) { totalCount nodes { fullDatabaseId author { login } authorAssociation body createdAt diffHunk } }
         }
       }
     }
@@ -233,6 +237,11 @@ export class GitHub {
   /** The comments on lines of a pull request, oldest first. */
   reviewComments(number: number): Promise<ReviewComment[]> {
     return this.all(`/pulls/${number}/comments`)
+  }
+
+  /** The line comments a review submitted, oldest first. */
+  reviewCommentsOf(number: number, review: number): Promise<ReviewComment[]> {
+    return this.all(`/pulls/${number}/reviews/${review}/comments`)
   }
 
   reviewComment(id: number): Promise<ReviewComment> {

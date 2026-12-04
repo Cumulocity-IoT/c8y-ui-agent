@@ -113,6 +113,22 @@ export function threadMarkdown(issue: Issue, comments: Comment[], limit = CONTEX
   return { text: `${[head, ...note, ...kept].join('\n\n')}\n`, omitted }
 }
 
+/**
+ * Whether a line comment's command starts the run of its review. Submitting a review fires one event for its body and
+ * one per line comment, so one submission could start several runs on the same base, and all but the first would be
+ * rejected after an hour. The review's body's command starts it; without one, the review's first line comment with a
+ * command does.
+ */
+export async function startsReview(github: GitHub, pullRequest: number, comment: number): Promise<boolean> {
+  const review = (await github.reviewComment(comment)).pull_request_review_id
+  if (!review)
+    return true
+  if (parseCommand((await github.review(pullRequest, review)).body ?? ''))
+    return false
+  const commands = (await github.reviewCommentsOf(pullRequest, review)).filter(c => parseCommand(c.body ?? '')).map(c => c.id)
+  return commands.length === 0 || Math.min(...commands) === comment
+}
+
 /** A section of pull-request.md; when the file is too long, the lowest `keep` goes first. Headings are always kept. */
 interface Part { text: string, keep: number }
 
@@ -123,15 +139,16 @@ function reviewSection(review: Review): string {
 
 function threadSection(thread: ReviewThread): string {
   const first = thread.comments.nodes[0]
+  const id = (value: string | number | undefined): number | string => value === undefined ? '?' : Number(value)
   const line = thread.line ?? thread.originalLine
   const state = [thread.isResolved ? 'resolved' : 'unresolved', thread.isOutdated ? 'outdated: the line changed since' : undefined].filter(Boolean).join(', ')
   // The path is text from the pull request: one line, no backticks.
   const path = thread.path.replace(/[`\r\n]/g, '')
-  const lines = [`### Thread ${first?.databaseId ?? '?'} on \`${path}\`${line ? ` line ${line}` : ''} (${state})`]
+  const lines = [`### Thread ${id(first?.fullDatabaseId)} on \`${path}\`${line ? ` line ${line}` : ''} (${state})`]
   if (first?.diffHunk)
     lines.push('', 'The diff it comments on:', '', quote(first.diffHunk.split('\n').slice(-12).join('\n')))
   for (const comment of thread.comments.nodes)
-    lines.push('', section({ id: comment.databaseId, body: comment.body, user: comment.author, author_association: comment.authorAssociation, created_at: comment.createdAt }, '####'))
+    lines.push('', section({ id: Number(comment.fullDatabaseId), body: comment.body, user: comment.author, author_association: comment.authorAssociation, created_at: comment.createdAt }, '####'))
   if (thread.comments.totalCount > thread.comments.nodes.length)
     lines.push('', `(${thread.comments.totalCount - thread.comments.nodes.length} later comment(s) of this thread left out.)`)
   return lines.join('\n')
@@ -168,9 +185,10 @@ export function pullRequestMarkdown(pull: PullRequest, reviews: Review[], thread
   ]
   const kept = new Set<Part>()
   let size = head.length
+  // Stops at the first part that does not fit: a smaller part of lower rank must not take the place of a larger one.
   for (const part of [...parts].sort((a, b) => b.keep - a.keep)) {
     if (size + part.text.length + 2 > limit)
-      continue
+      break
     kept.add(part)
     size += part.text.length + 2
   }

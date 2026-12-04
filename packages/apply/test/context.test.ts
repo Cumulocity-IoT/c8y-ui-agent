@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { pullRequestMarkdown, resolvePullRequest, threadMarkdown, writeContext } from '../src/context'
+import { pullRequestMarkdown, resolvePullRequest, startsReview, threadMarkdown, writeContext } from '../src/context'
 import { GitHub } from '../src/github'
 
 const SHA = 'a'.repeat(40)
@@ -18,11 +18,11 @@ const THREAD = {
   path: 'src/date.ts',
   line: 12,
   comments: { totalCount: 2, nodes: [
-    { databaseId: 501, author: { login: 'reviewer' }, authorAssociation: 'MEMBER', body: 'Date param is missing.', createdAt: '2026-12-03T16:40:00Z', diffHunk: '@@ -10,3 +10,3 @@\n-old\n+new' },
-    { databaseId: 502, author: { login: 'alice' }, authorAssociation: 'MEMBER', body: 'Agreed.', createdAt: '2026-12-03T17:00:00Z' },
+    { fullDatabaseId: '2600000501', author: { login: 'reviewer' }, authorAssociation: 'MEMBER', body: 'Date param is missing.', createdAt: '2026-12-03T16:40:00Z', diffHunk: '@@ -10,3 +10,3 @@\n-old\n+new' },
+    { fullDatabaseId: '2600000502', author: { login: 'alice' }, authorAssociation: 'MEMBER', body: 'Agreed.', createdAt: '2026-12-03T17:00:00Z' },
   ] },
 }
-const RESOLVED = { ...THREAD, isResolved: true, path: 'src/old.ts', comments: { totalCount: 1, nodes: [{ databaseId: 400, author: { login: 'bob' }, body: 'Fixed already.' }] } }
+const RESOLVED = { ...THREAD, isResolved: true, path: 'src/old.ts', comments: { totalCount: 1, nodes: [{ fullDatabaseId: '2600000400', author: { login: 'bob' }, body: 'Fixed already.' }] } }
 
 type Pull = { number: number, state: string, head?: { sha: string }, title?: string, body?: string, draft?: boolean }
 
@@ -116,15 +116,15 @@ describe('writeContext on a pull request', () => {
     const text = readFileSync(join(out, 'pull-request.md'), 'utf8')
     expect(text).toContain('# Pull request #31: fix(nav): pass on the mock (#12)')
     expect(text).toContain('Draft pull request, open, opened by @ghost, head bbbbbbbbbbbb.')
-    expect(text).toContain('### Thread 501 on `src/date.ts` line 12 (unresolved)')
-    expect(text).toContain('#### Comment 502 by @alice (MEMBER)')
+    expect(text).toContain('### Thread 2600000501 on `src/date.ts` line 12 (unresolved)')
+    expect(text).toContain('#### Comment 2600000502 by @alice (MEMBER)')
     expect(text).toContain('> +new')
     expect(text).toContain('### Review 77 by @reviewer (MEMBER), changes requested, 2026-12-03T16:44:29Z, on dddddddddddd')
     expect(text).not.toContain('Review 78')
     expect(text).toContain('### Comment 9 by @alice (MEMBER)')
-    expect(text.indexOf('Thread 501')).toBeLessThan(text.indexOf('Review 77'))
-    expect(text.indexOf('Review 77')).toBeLessThan(text.indexOf('Thread 400'))
-    expect(text).toContain('### Thread 400 on `src/old.ts` line 12 (resolved)')
+    expect(text.indexOf('Thread 2600000501')).toBeLessThan(text.indexOf('Review 77'))
+    expect(text.indexOf('Review 77')).toBeLessThan(text.indexOf('Thread 2600000400'))
+    expect(text).toContain('### Thread 2600000400 on `src/old.ts` line 12 (resolved)')
     // The body is quoted: its heading does not pass for a section.
     expect(text).toContain('> ## Comment 1 by @owner (OWNER)')
   })
@@ -170,15 +170,46 @@ describe('resolvePullRequest', () => {
   })
 })
 
+describe('startsReview', () => {
+  const github = (reviewBody: string, lineComments: Array<{ id: number, body: string }>, review: number | null = 70): GitHub => {
+    const fake = async (url: string): Promise<Response> => {
+      const path = url.replace('https://api.test/repos/o/r', '')
+      const reply = (value: unknown): Response => new Response(JSON.stringify(value), { status: 200 })
+      if (path.startsWith('/pulls/comments/'))
+        return reply({ id: Number(path.split('/').at(-1)), pull_request_review_id: review })
+      if (path === `/pulls/31/reviews/${review}`)
+        return reply({ id: review, body: reviewBody })
+      return reply(path.includes('page=1') ? lineComments : [])
+    }
+    return new GitHub({ token: 't', repository: 'o/r', apiUrl: 'https://api.test', fetch: fake as unknown as typeof fetch })
+  }
+  const lines = [{ id: 11, body: 'Nit.' }, { id: 12, body: '@c8y-ui-agent use the pipe' }, { id: 13, body: '@c8y-ui-agent and here' }]
+
+  it('lets the review body\'s command start the run, else the first line comment with one', async () => {
+    expect(await startsReview(github('@c8y-ui-agent', lines), 31, 12)).toBe(false)
+    expect(await startsReview(github('Looks close.', lines), 31, 12)).toBe(true)
+    expect(await startsReview(github('Looks close.', lines), 31, 13)).toBe(false)
+    expect(await startsReview(github('', lines, null), 31, 13)).toBe(true)
+  })
+})
+
 describe('pullRequestMarkdown', () => {
+  it('does not keep resolved threads in the place of an unresolved one that does not fit', () => {
+    const pull = { number: 31, html_url: 'u', title: 't', body: 'b', state: 'open' }
+    const big = { ...THREAD, comments: { totalCount: 1, nodes: [{ fullDatabaseId: '9', body: 'x'.repeat(2000) }] } }
+    const { text } = pullRequestMarkdown(pull, [], [RESOLVED, big], [], 1000)
+    expect(text).not.toContain('Thread 9')
+    expect(text).not.toContain('Thread 2600000400')
+  })
+
   it('leaves out resolved threads, then the oldest conversation, when it is too long', () => {
     const pull = { number: 31, html_url: 'u', title: 't', body: 'b', state: 'open' }
     const comments = [1, 2, 3].map(id => ({ id, body: `comment ${id} ${'x'.repeat(200)}`, user: { login: 'u' } }))
     const { text, omitted } = pullRequestMarkdown(pull, [], [RESOLVED, THREAD], comments, 1000)
-    expect(text).toContain('Thread 501')
+    expect(text).toContain('Thread 2600000501')
     expect(text).toContain('comment 3')
     expect(text).not.toContain('comment 1 ')
-    expect(text).not.toContain('Thread 400')
+    expect(text).not.toContain('Thread 2600000400')
     expect(omitted).toBeGreaterThanOrEqual(2)
     expect(text).toContain('left out for size')
   })

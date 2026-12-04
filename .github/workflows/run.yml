@@ -145,9 +145,11 @@ jobs:
       playbook: ${{ steps.target.outputs.playbook || needs.filter.outputs.playbook }}
       playbook-result: ${{ steps.playbook.outputs.result }}
       evidence: ${{ steps.playbook.outputs.evidence }}
-      error: ${{ steps.target.outputs.error || steps.playbook.outputs.error || steps.world.outputs.error }}
+      error: ${{ steps.target.outputs.error || steps.target.outputs.duplicate || steps.playbook.outputs.error || steps.world.outputs.error }}
       # The pull request is not the agent's: the acknowledge job answers, and nothing else runs.
       target-error: ${{ steps.target.outputs.error }}
+      # Another command of the same review starts the run: nothing runs here, quietly.
+      duplicate: ${{ steps.target.outputs.duplicate }}
       # Where the status comment goes: the pull request a command on it came from; else the issue.
       report: ${{ needs.filter.outputs.pull-request }}
       # The agent branch's open pull request, which the run continues.
@@ -194,18 +196,21 @@ jobs:
       - name: Find the pull request's issue and playbook
         id: target
         if: needs.filter.outputs.pull-request != ''
-        # Exit 3 with the step output error: not the agent's open pull request; the acknowledge job answers.
+        # Exit 3 with the step output error: not the agent's open pull request; the acknowledge job answers. Step output
+        # duplicate: a line comment of a review that another command starts the run for.
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ needs.filter.outputs.pull-request }}
+          TRIGGER: ${{ needs.filter.outputs.trigger }}
+          COMMENT: ${{ needs.filter.outputs.comment }}
         run: |
           code=0
-          "$APPLY" target --pull-request "$PULL" > /dev/null || code=$?
+          "$APPLY" target --pull-request "$PULL" --trigger "$TRIGGER" --comment "$COMMENT" > /dev/null || code=$?
           if [ "$code" -eq 3 ] && grep -q '^error=' "$GITHUB_OUTPUT"; then exit 0; fi
           exit "$code"
       - name: Resolve the playbook
         id: playbook
-        if: steps.target.outputs.error == ''
+        if: steps.target.outputs.error == '' && steps.target.outputs.duplicate == ''
         env:
           PLAYBOOK: ${{ steps.target.outputs.playbook || needs.filter.outputs.playbook }}
         # Exit 3 with the step output error: the repository cannot run the playbook; the apply job reports it.
@@ -217,7 +222,7 @@ jobs:
           if [ "$code" -ne 0 ] || ! grep -q '^result=' "$GITHUB_OUTPUT"; then exit "$((code == 0 ? 1 : code))"; fi
       - name: Plan the world
         id: world
-        if: steps.target.outputs.error == '' && steps.playbook.outputs.error == ''
+        if: steps.target.outputs.error == '' && steps.target.outputs.duplicate == '' && steps.playbook.outputs.error == ''
         # Exit 3 with the step output error: world.pull in .c8y-agent/config.yml is invalid; the apply job reports it.
         run: |
           code=0
@@ -227,7 +232,7 @@ jobs:
       # Also after a playbook error: the base must match the agent branch, or the apply job rejects the report.
       - name: Write the issue thread and the pull request
         id: context
-        if: steps.target.outputs.error == ''
+        if: steps.target.outputs.error == '' && steps.target.outputs.duplicate == ''
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ steps.target.outputs.number || needs.filter.outputs.number }}
@@ -241,17 +246,21 @@ jobs:
             --out "$RUNNER_TEMP/agent-context/context" ${COMMENT:+--comment "$COMMENT" --trigger "$TRIGGER"} \
             ${PULL:+--pull-request "$PULL"} > /dev/null
       - uses: actions/upload-artifact@v7
-        if: steps.target.outputs.error == '' && steps.playbook.outputs.error == '' && steps.world.outputs.error == ''
+        if: steps.target.outputs.error == '' && steps.target.outputs.duplicate == '' && steps.playbook.outputs.error == '' && steps.world.outputs.error == ''
         with:
           name: c8y-ui-agent-context
           path: ${{ runner.temp }}/agent-context
           retention-days: 7
 
-  # Says at once that a command arrived: the run takes an hour. The App's key reaches this job and the apply job only; the
-  # token can comment and react, not push.
+  # Says at once that a command arrived, or why its run cannot go on: the run takes an hour. The App's key reaches this
+  # job and the apply job only; the token can comment and react, not push. c8y-ui-apply acknowledge decides what to say.
   acknowledge:
     needs: [filter, context]
-    if: ${{ !cancelled() && needs.context.result == 'success' && (needs.filter.outputs.subject != '' || needs.context.outputs.target-error != '') }}
+    if: >-
+      ${{ !cancelled() && needs.filter.outputs.run == 'true'
+          && (needs.context.result == 'failure'
+              || (needs.context.result == 'success' && needs.context.outputs.duplicate == ''
+                  && (needs.filter.outputs.subject != '' || needs.context.outputs.target-error != ''))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -278,17 +287,15 @@ jobs:
       - name: Acknowledge
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          CONTEXT: ${{ needs.context.result }}
+          # Where a comment goes: the pull request a command on it came from, else the issue.
+          NUMBER: ${{ needs.filter.outputs.pull-request || needs.filter.outputs.number }}
           SUBJECT: ${{ needs.filter.outputs.subject }}
-          PULL: ${{ needs.filter.outputs.pull-request }}
           ERROR: ${{ needs.context.outputs.target-error }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          apply="$RUNNER_TEMP/apply/node_modules/.bin/c8y-ui-apply"
-          if [ -n "$ERROR" ]; then
-            "$apply" acknowledge --number "$PULL" --error "$ERROR" --run-url "$RUN_URL" > /dev/null
-          else
-            "$apply" acknowledge --subject "$SUBJECT" > /dev/null
-          fi
+          "$RUNNER_TEMP/apply/node_modules/.bin/c8y-ui-apply" acknowledge --context "$CONTEXT" --number "$NUMBER" \
+            ${SUBJECT:+--subject "$SUBJECT"} ${ERROR:+--error "$ERROR"} --run-url "$RUN_URL" > /dev/null
 
   prepare:
     needs: [filter, context]
@@ -604,7 +611,7 @@ jobs:
     # status comment too.
     # Not after an agent job that a newer trigger cancelled while it waited: that run reports instead. Not for a pull
     # request that is not the agent's: the acknowledge job answered.
-    if: ${{ !cancelled() && needs.context.result == 'success' && needs.context.outputs.target-error == '' && needs.agent.result != 'cancelled' }}
+    if: ${{ !cancelled() && needs.context.result == 'success' && needs.context.outputs.target-error == '' && needs.context.outputs.duplicate == '' && needs.agent.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

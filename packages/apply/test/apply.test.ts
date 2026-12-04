@@ -91,7 +91,7 @@ describe('apply', () => {
   it('in a run started on the pull request: replies in its threads, labels the issue, and reports on the pull request', async () => {
     commit(r.agent, { 'src/app.ts': 'fixed\n' })
     const { github, calls } = fakeGitHub({ pulls: [{ number: 31, html_url: 'u' }], reviewComments: [{ id: 501 }, { id: 502, in_reply_to_id: 501 }, { id: 666 }] })
-    const replies = [{ comment: 502, body: 'Added the date param.' }, { comment: 999, body: 'x' }, { comment: 666, body: 'y' }]
+    const replies = [{ comment: 502, body: 'Added the date param.' }, { comment: 999, body: 'x' }, { comment: 666, body: 'y' }, { comment: 501, body: 'Again.' }]
     const applied = await apply({ ...options({ ...PR, replies }, github), report: 31 })
     expect(applied).toMatchObject({ ok: true, pullRequest: { number: 31 } })
     const writes = calls.filter(c => c.method !== 'GET').map(c => `${c.method} ${c.path}`)
@@ -107,7 +107,7 @@ describe('apply', () => {
     expect(calls.find(c => c.path === '/pulls/31/comments/501/replies')?.body).toEqual({ body: 'Added the date param.' })
     const status = String((calls.at(-1)?.body as { body: string }).body)
     expect(status).not.toContain('Pull request: #31')
-    expect(status).toContain('Replies not posted: comment 999: not a review comment of #31; comment 666: POST /pulls/31/comments/666/replies: 404 Not Found.')
+    expect(status).toContain('Replies not posted: comment 999: not a review comment of #31; comment 666: POST /pulls/31/comments/666/replies: 404 Not Found; comment 501: its thread has a reply already.')
   })
 
   it('replies after a comment outcome too, and only on an open pull request', async () => {
