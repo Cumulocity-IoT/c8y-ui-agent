@@ -11,6 +11,9 @@ export const LIMITS = {
   text: 60_000,
   title: 256,
   labels: 10,
+  /** Replies in review threads, and the characters of each. */
+  replies: 50,
+  reply: 10_000,
 }
 
 /** Labels the agent may remove: the `agent:` namespace, at most 50 characters as on GitHub. */
@@ -36,6 +39,11 @@ export interface AgentResult {
   labels?: { add?: string[], remove?: string[] }
   /** Required with outcome `pull-request`, not allowed otherwise. */
   pullRequest?: { title: string, body: string, draft?: boolean }
+  /**
+   * Answers in review threads of the agent branch's open pull request: `comment` is a comment id of the thread, as
+   * pull-request.md shows it. The apply job posts only those of that pull request's threads.
+   */
+  replies?: Array<{ comment: number, body: string }>
 }
 
 export type Parsed = { ok: true, result: AgentResult } | { ok: false, errors: string[] }
@@ -90,7 +98,7 @@ export function parseResult(source: string): Parsed {
     return { ok: false, errors: ['result.json must be a JSON object'] }
 
   const errors: string[] = []
-  unknownKeys(value, ['version', 'outcome', 'summary', 'labels', 'pullRequest'], '', errors)
+  unknownKeys(value, ['version', 'outcome', 'summary', 'labels', 'pullRequest', 'replies'], '', errors)
   if (value.version !== RESULT_VERSION)
     errors.push(`version: must be ${RESULT_VERSION}`)
   if (!OUTCOMES.includes(value.outcome as Outcome))
@@ -123,6 +131,34 @@ export function parseResult(source: string): Parsed {
         errors.push('pullRequest.draft: must be true or false')
     }
   }
+  if (value.replies !== undefined) {
+    if (!Array.isArray(value.replies)) {
+      errors.push('replies: must be a list of { comment, body }')
+    }
+    else {
+      if (value.replies.length > LIMITS.replies)
+        errors.push(`replies: ${value.replies.length} replies, at most ${LIMITS.replies}`)
+      const seen = new Set<number>()
+      value.replies.forEach((reply: unknown, index) => {
+        const at = `replies[${index}]`
+        if (!isObject(reply)) {
+          errors.push(`${at}: must be an object with comment and body`)
+          return
+        }
+        unknownKeys(reply, ['comment', 'body'], `${at}.`, errors)
+        if (typeof reply.comment !== 'number' || !Number.isSafeInteger(reply.comment) || reply.comment < 1)
+          errors.push(`${at}.comment: must be the id of a review comment, a positive integer`)
+        else if (seen.has(reply.comment))
+          errors.push(`${at}.comment: ${reply.comment} has a reply already; one reply per comment`)
+        else
+          seen.add(reply.comment)
+        text(reply.body, `${at}.body`, LIMITS.reply, errors)
+      })
+    }
+  }
+  if (value.outcome === 'failed' && value.replies !== undefined)
+    errors.push('replies: not allowed with outcome failed')
+
   if (value.outcome === 'pull-request' && value.pullRequest === undefined)
     errors.push('pullRequest: required with outcome pull-request')
   if (value.outcome !== 'pull-request' && value.pullRequest !== undefined)

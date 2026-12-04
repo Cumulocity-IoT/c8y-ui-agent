@@ -19,13 +19,13 @@ Repository permissions; everything else stays "No access":
 | Permission | Access | Used by |
 |---|---|---|
 | Contents | Read and write | Apply job: push `agent/*` branches |
-| Issues | Read and write | Apply job: status comment, `agent:*` labels |
-| Pull requests | Read and write | Apply job: open and update pull requests, comment |
+| Issues | Read and write | Apply job: status comment, `agent:*` labels. Acknowledge job: reactions on issue comments |
+| Pull requests | Read and write | Apply job: open and update pull requests, comment, reply in review threads. Acknowledge job: reactions on reviews and review comments, the answer to a command on another pull request |
 | Metadata | Read-only | Required by GitHub |
 
 No Workflows permission: GitHub then rejects any push from the App that changes `.github/workflows`, whatever the apply job's checks say. No organization or account permissions, no event subscriptions.
 
-The apply job asks for less than the App has: `actions/create-github-app-token` with `permission-*` inputs (see [result.md](result.md#the-apply-job) and `run.yml`), and gets write access to contents only after its check passed. The context job reads the issue thread with the run's job token, not the App's (D19).
+The apply job asks for less than the App has: `actions/create-github-app-token` with `permission-*` inputs (see [result.md](result.md#the-apply-job) and `run.yml`), and gets write access to contents only after its check passed. The acknowledge job gets issues and pull requests only, never contents (D22). The context job reads the issue thread with the run's job token, not the App's (D19).
 
 ## After registering
 

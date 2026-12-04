@@ -3,7 +3,9 @@ description: Fix a reported bug with a regression test that fails on the base co
 evidence: regression
 result: pull-request
 ---
-Outcomes: `pull-request`, `comment` (no fix: information missing, or the bug does not reproduce), or `failed` (no commits).
+Outcomes: `pull-request`, `comment` (no fix: information missing, or the bug does not reproduce; in a rework round, answers without new commits), or `failed` (no commits).
+
+In a rework round (the task names a pull request), follow Rework rounds of the run prompt. Steps 1 and 2 check the review's points instead of the whole issue again: reproduce what a point claims, where it claims a behavior. The accepted points join the acceptance criteria of step 3.
 
 1. **Triage.** Find the affected app and the expected and actual behavior. If the issue does not say enough to reproduce it, stop with outcome `comment`: list exactly what is missing, and add `agent:needs-info`.
 2. **Reproduce** on the emulator: a preview and screenshots, or, if the preview does not build, a throwaway spec for the repository's e2e runner through `check`. If it does not reproduce, stop with outcome `comment`: say what you ran and what you saw, and ask for the missing detail. A gap is an emulator limit, not a reproduction: report it.
@@ -23,6 +25,7 @@ Outcomes: `pull-request`, `comment` (no fix: information missing, or the bug doe
      - **Open verifier findings**, if any.
      - **Changed existing tests:** each changed or removed assertion, with the reason; and each setup change that changes what a test covers, with what it covered before and after. "None" when there are none.
      - **For a maintainer**, if any: files the change makes out of date that the agent may not change, with the text to change.
+     - **Review**, in a rework round: each review point with the commit that answers it, or why it did not change.
      - `Closes #<number>`.
    - Labels: `agent:done`.
    - Without the verdict `regression`, or with open verifier findings: a draft (`"draft": true`), the label `agent:not-runtime-verified` when the proof is missing, and the body says which evidence is missing and why.

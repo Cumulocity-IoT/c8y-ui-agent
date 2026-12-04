@@ -14,17 +14,21 @@ const PR = { version: 1, outcome: 'pull-request', summary: 'Fixed the empty stat
 interface Call { method: string, path: string, body?: unknown }
 
 /** A GitHub API double: records calls, answers from `comments` and `pulls`. */
-function fakeGitHub(state: { comments?: Array<{ id: number, body: string, user: { login: string } }>, pulls?: Array<{ number: number, html_url: string, draft?: boolean }> } = {}): { github: GitHub, calls: Call[] } {
+function fakeGitHub(state: { comments?: Array<{ id: number, body: string, user: { login: string } }>, pulls?: Array<{ number: number, html_url: string, draft?: boolean }>, reviewComments?: Array<{ id: number, in_reply_to_id?: number }> } = {}): { github: GitHub, calls: Call[] } {
   const calls: Call[] = []
   const fake = async (url: string, init: RequestInit): Promise<Response> => {
     const path = url.replace('https://api.test/repos/o/r', '')
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
     calls.push({ method: init.method!, path, ...(body === undefined ? {} : { body }) })
     const reply = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status })
-    if (init.method === 'GET' && path.startsWith('/issues/12/comments')) {
+    if (init.method === 'GET' && /^\/issues\/\d+\/comments/.test(path)) {
       const page = Number(new URL(path, 'https://x').searchParams.get('page'))
       return reply((state.comments ?? []).slice((page - 1) * 100, page * 100))
     }
+    if (init.method === 'GET' && /^\/pulls\/\d+\/comments/.test(path))
+      return reply(path.includes('page=1') ? state.reviewComments ?? [] : [])
+    if (init.method === 'POST' && /^\/pulls\/\d+\/comments\/\d+\/replies$/.test(path))
+      return path.includes('/comments/666/') ? reply({ message: 'Not Found' }, 404) : reply({ id: 1000 }, 201)
     if (init.method === 'GET' && path.startsWith('/pulls'))
       return reply(state.pulls ?? [])
     if (path === '/pulls')
@@ -82,6 +86,40 @@ describe('apply', () => {
     })
     await apply(options(PR, github))
     expect(calls.filter(c => c.method === 'PATCH').map(c => c.path)).toEqual(['/pulls/31', '/issues/comments/6'])
+  })
+
+  it('in a run started on the pull request: replies in its threads, labels the issue, and reports on the pull request', async () => {
+    commit(r.agent, { 'src/app.ts': 'fixed\n' })
+    const { github, calls } = fakeGitHub({ pulls: [{ number: 31, html_url: 'u' }], reviewComments: [{ id: 501 }, { id: 502, in_reply_to_id: 501 }, { id: 666 }] })
+    const replies = [{ comment: 502, body: 'Added the date param.' }, { comment: 999, body: 'x' }, { comment: 666, body: 'y' }, { comment: 501, body: 'Again.' }]
+    const applied = await apply({ ...options({ ...PR, replies }, github), report: 31 })
+    expect(applied).toMatchObject({ ok: true, pullRequest: { number: 31 } })
+    const writes = calls.filter(c => c.method !== 'GET').map(c => `${c.method} ${c.path}`)
+    expect(writes).toEqual([
+      'PATCH /pulls/31',
+      'POST /pulls/31/comments/501/replies',
+      'POST /pulls/31/comments/666/replies',
+      'DELETE /issues/12/labels/agent%3Afix',
+      'DELETE /issues/12/labels/agent%3Afailed',
+      'POST /issues/12/labels',
+      'POST /issues/31/comments',
+    ])
+    expect(calls.find(c => c.path === '/pulls/31/comments/501/replies')?.body).toEqual({ body: 'Added the date param.' })
+    const status = String((calls.at(-1)?.body as { body: string }).body)
+    expect(status).not.toContain('Pull request: #31')
+    expect(status).toContain('Replies not posted: comment 999: not a review comment of #31; comment 666: POST /pulls/31/comments/666/replies: 404 Not Found; comment 501: its thread has a reply already.')
+  })
+
+  it('replies after a comment outcome too, and only on an open pull request', async () => {
+    const replies = [{ comment: 501, body: 'Not changed: the date is passed in line 12.' }]
+    const open = fakeGitHub({ pulls: [{ number: 31, html_url: 'u' }], reviewComments: [{ id: 501 }] })
+    expect(await apply({ ...options({ version: 1, outcome: 'comment', summary: 'Answered the review.', replies }, open.github), report: 31 })).toMatchObject({ ok: true })
+    expect(open.calls.some(c => c.path === '/pulls/31/comments/501/replies')).toBe(true)
+
+    const none = fakeGitHub()
+    await apply(options({ version: 1, outcome: 'comment', summary: 'Answered.', replies }, none.github))
+    expect(none.calls.some(c => c.path.endsWith('/replies'))).toBe(false)
+    expect(String((none.calls.at(-1)?.body as { body: string }).body)).toContain('Replies not posted: 1 reply: no open pull request from agent/12-fix.')
   })
 
   it('rejects without pushing: a comment with the rules and agent:failed', async () => {

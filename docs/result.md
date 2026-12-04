@@ -7,7 +7,7 @@ An agent run writes nothing to GitHub. Its job ends with two files, and a separa
 | Agent | No GitHub credential | Writes `result.json`; `c8y-ui-apply bundle` packs its commits since the base into `agent.bundle`. Uploads both as an artifact. |
 | Apply | First no token, then an App token | `c8y-ui-apply check` in a fresh checkout. Then `c8y-ui-apply apply` with a token whose permissions depend on the check: push, pull request, labels, status comment; or only the status comment that names the rejected rules. |
 
-Everything the agent job produces is untrusted: the agent can change any file on its runner, including the artifact. The apply job therefore takes the number, the playbook, the playbook's result (`pull-request` or `comment`, from `c8y-ui-apply playbook`, [pack.md](pack.md)), the base commit, the stale branch head, the pulled world's path and blob id, and the default branch from the workflow (the filter and context jobs), never from the agent's files. The number is the issue the run works on: it names the branch `agent/<number>-<playbook>` and receives the status comment. A rework round started on the agent's pull request passes the issue number from the branch name.
+Everything the agent job produces is untrusted: the agent can change any file on its runner, including the artifact. The apply job therefore takes the number, the playbook, the playbook's result (`pull-request` or `comment`, from `c8y-ui-apply playbook`, [pack.md](pack.md)), the base commit, the stale branch head, the pulled world's path and blob id, and the default branch from the workflow (the filter and context jobs), never from the agent's files. The number is the issue the run works on: it names the branch `agent/<number>-<playbook>` and gets the labels and the status comment. A rework round started on the agent's pull request passes the issue number from the branch name, and the pull request's number as `--report`: the status comment goes there (D22).
 
 ## result.json
 
@@ -17,7 +17,8 @@ Everything the agent job produces is untrusted: the agent can change any file on
   "outcome": "pull-request",
   "summary": "Fixed the empty state of the favorites manager. Proof: `regression`, 2 of 2 tests.",
   "labels": { "add": ["agent:done"], "remove": ["agent:fix"] },
-  "pullRequest": { "title": "fix(favorites-manager): explain how to add a favorite", "body": "…", "draft": false }
+  "pullRequest": { "title": "fix(favorites-manager): explain how to add a favorite", "body": "…", "draft": false },
+  "replies": [{ "comment": 501, "body": "Added the empty-state text in 1a2b3c4." }]
 }
 ```
 
@@ -29,6 +30,7 @@ Everything the agent job produces is untrusted: the agent can change any file on
 | `labels.add` | No | State labels only: `agent:working`, `agent:needs-info`, `agent:needs-approval`, `agent:done`, `agent:failed`, `agent:not-runtime-verified`. Playbook labels (`agent:fix`) start runs when the App adds them, so the agent cannot add them. |
 | `labels.remove` | No | Any `agent:<name>` label (lowercase letters, digits, hyphens; at most 50 characters). With `labels.add`, at most 10 labels. |
 | `pullRequest` | With `pull-request` only | `title` (one line, at most 256 characters), `body` (at most 60,000 characters), `draft` (default `false`) |
+| `replies` | No; not with `failed` | Answers in review threads of the agent branch's open pull request: at most 50, each `{ "comment": <review comment id>, "body": "<at most 10,000 characters>" }`, one per comment id |
 
 Unknown fields are errors, so a typo does not pass silently. The file is at most 1 MB. `c8y-ui-apply validate result.json` reports every error at once; the agent runs it before it ends.
 
@@ -64,11 +66,12 @@ Unknown fields are errors, so a typo does not pass silently. The file is at most
 
 - **Check passed, `pull-request`:** pushes the bundle's head to `agent/<number>-<playbook>` without force, so a branch that moved since the run started rejects the push; a branch already at the head is left as it is. A stale branch (`--stale`: no open pull request, and still at the head of a closed or merged one) is replaced with `--force-with-lease` at the stale head the check saw; if it was deleted meanwhile, it is created without force. If a pull request from it is open again when the apply job looks, nothing is pushed and the result is rejected. Opens a pull request against the default branch, or updates the title and body of the open one. If the commits change `.c8y-agent/` (the `setup` playbook) and the open pull request is not a draft, nothing is pushed and the result is rejected. Then the labels, then the status comment with a link to the pull request.
 - **Check passed, `comment` or `failed`:** the labels and the status comment.
-- **Labels:** `labels.remove`, then `labels.add`. Outcome `failed` adds `agent:failed`; any other outcome removes it, unless `labels.add` has it.
+- **Replies:** after the pull request, before the labels. The apply job lists the open pull request's review comments and posts each reply in the thread of its comment (the thread's first comment, because GitHub takes no replies to replies). A comment id that is not a review comment of that pull request is skipped, so the agent cannot answer anywhere else, and so is a second reply in the same thread. Skipped and failed replies are listed at the end of the status comment; they do not fail the run. A re-run of the apply job posts them again.
+- **Labels:** `labels.remove`, then `labels.add`, on the issue. Outcome `failed` adds `agent:failed`; any other outcome removes it, unless `labels.add` has it.
 - **Check failed:** pushes nothing. The status comment lists each rule and file; `agent:failed` is added. The commits stay in the run's artifact.
 - **A push or GitHub call failed after the check:** the status comment says so, with the summary; `agent:failed` is added. If that comment fails too, the error goes to stderr. Re-running the job continues where it stopped: the branch is at the bundle's head, so the push does nothing.
 
-The status comment is the App's comment that contains `<!-- c8y-ui-agent:status -->`; it is edited in place. Comments by anyone else with that marker are ignored. The token reaches `git push` through the environment (`GIT_CONFIG_*`), not the command line or the checkout's configuration.
+The status comment is the App's comment that contains `<!-- c8y-ui-agent:status -->`; it is edited in place. It is on the issue, or on the pull request given as `--report` when a command on it started the run; there it leaves out the link to itself. Comments by anyone else with that marker are ignored. The token reaches `git push` through the environment (`GIT_CONFIG_*`), not the command line or the checkout's configuration.
 
 Exit codes: `check` 0 when it ran (step output `ok`: `true` or `false`), 2 when it crashed or the workflow's inputs are invalid; `apply` 0 when it wrote the result (step output `pull-request`: its number), 1 when it rejected the result or a write failed, 2 for invalid workflow inputs. Messages on stderr are one line each, so text from the agent cannot start a line the runner reads as a workflow command.
 
@@ -81,11 +84,11 @@ The apply job of [`run.yml`](../.github/workflows/run.yml) runs it ([workflow.md
 3. The agent's artifact, downloaded after the install, outside the checkout. Without it, `check` reports the missing `result.json`.
 4. `check`, without a token. A crash leaves `ok` unset, so the job continues with the comment-only token.
 5. An App token from `actions/create-github-app-token` that can push (contents, pull requests, issues) only when `ok` is `true`; otherwise one that can only comment and label (pull requests, issues).
-6. `apply` with that token, the bot login `<app-slug>[bot]`, the run's URL, and `--remove-label agent:<playbook>` when a label started the run.
+6. `apply` with that token, the bot login `<app-slug>[bot]`, the run's URL, `--remove-label agent:<playbook>` when a label started the run, and `--report <pull request>` when a command on the pull request did.
 
 ## Limits
 
-- The summary and the pull request body are the model's Markdown: they can mention people. Review and CI stay the gate for the code; the size limits bound the text.
+- The summary, the pull request body, and the replies are the model's Markdown: they can mention people. Review and CI stay the gate for the code; the size limits bound the text.
 - The check reads which files changed, not what a lockfile resolves to: a changed lockfile with a changed manifest of its package can still point a dependency at another tarball. Review the lockfile diff of an agent pull request.
 - Commit authors and messages are the agent's: an author can name a maintainer. Only `[skip ci]` and similar directives are rejected.
 - The agent job holds the Actions runtime token of its run and a read-only job token ([workflow.md](workflow.md), Limits). The runtime token can upload artifacts and write Actions caches of the default branch. Artifacts from the run are untrusted anyway; workflows with secrets or write tokens must not restore caches that an agent run can write.

@@ -1,9 +1,11 @@
-// The apply job's writes, after check(): push the agent branch, open or update the pull request, set labels, and edit
-// the status comment. A rejected result pushes nothing and only reports why. See docs/result.md.
+// The apply job's writes, after check(): push the agent branch, open or update the pull request, reply in its review
+// threads, set labels, and edit the status comment. A rejected result pushes nothing and only reports why. See
+// docs/result.md.
 import { branchName, check, UsageError } from './check'
 import type { CheckOptions, CheckReport } from './check'
 import { git } from './git'
 import type { GitHub, PullRequest } from './github'
+import type { AgentResult } from './result'
 import type { Violation } from './paths'
 
 /** Marks the status comment, together with the App's login as its author. */
@@ -24,6 +26,11 @@ export interface ApplyOptions extends CheckOptions {
   runUrl?: string
   /** Labels the run removes whatever its result, such as the playbook label that started it, so it can start again. */
   removeLabels?: string[]
+  /**
+   * Where the status comment goes: the pull request a command on it started the run from. Default: the issue
+   * (`number`), which also gets the labels.
+   */
+  report?: number
   log?: (line: string) => void
 }
 
@@ -52,11 +59,55 @@ export function rejection(violations: Violation[], runUrl?: string): string {
 }
 
 async function upsertStatus(options: ApplyOptions, body: string): Promise<number> {
-  const existing = (await options.github.comments(options.number))
+  const target = options.report ?? options.number
+  const existing = (await options.github.comments(target))
     .find(c => c.user?.login === options.botLogin && c.body?.includes(STATUS_MARKER))
   return existing
     ? (await options.github.updateComment(existing.id, body)).id
-    : (await options.github.createComment(options.number, body)).id
+    : (await options.github.createComment(target, body)).id
+}
+
+/**
+ * The agent's replies, each in the thread of a review comment of the branch's open pull request: comments of other
+ * pull requests or issues are never answered. Returns what was not posted, for the status comment; a failed reply
+ * does not fail the run.
+ */
+async function postReplies(options: ApplyOptions, branch: string, replies: NonNullable<AgentResult['replies']>, pull?: PullRequest): Promise<string[]> {
+  const all = `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}`
+  let open: PullRequest | undefined
+  let first: Map<number, number>
+  try {
+    open = pull ?? await options.github.openPullRequest(branch)
+    if (!open)
+      return [`${all}: no open pull request from ${branch}`]
+    // A reply goes to the thread's first comment: GitHub does not take replies to replies.
+    first = new Map((await options.github.reviewComments(open.number)).map(c => [c.id, c.in_reply_to_id ?? c.id]))
+  }
+  catch (error) {
+    return [`${all}: ${oneLine((error as Error).message)}`]
+  }
+  const missed: string[] = []
+  const answered = new Set<number>()
+  for (const reply of replies) {
+    const thread = first.get(reply.comment)
+    if (thread === undefined) {
+      missed.push(`comment ${reply.comment}: not a review comment of #${open.number}`)
+      continue
+    }
+    if (answered.has(thread)) {
+      missed.push(`comment ${reply.comment}: its thread has a reply already`)
+      continue
+    }
+    answered.add(thread)
+    try {
+      await options.github.replyToReviewComment(open.number, thread, reply.body)
+    }
+    catch (error) {
+      missed.push(`comment ${reply.comment}: ${oneLine((error as Error).message)}`)
+    }
+  }
+  options.log?.(`replied in ${replies.length - missed.length} review thread(s)`)
+  return missed
 }
 
 /** git configuration for the push, through the environment: the token is not on the command line or in the checkout's config. */
@@ -146,14 +197,17 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
         : await options.github.createPullRequest({ title, body, head: report.branch, base: options.defaultBranch, draft })
       log(`pull request #${pullRequest.number}`)
     }
+    const missed = result.replies?.length ? await postReplies(options, report.branch, result.replies, pullRequest) : []
     const add = [...new Set([...result.labels?.add ?? [], ...result.outcome === 'failed' ? [FAILED_LABEL] : []])]
     // A result that did not fail clears agent:failed from an earlier run, unless it adds it itself.
     const remove = [...new Set([...result.labels?.remove ?? [], ...options.removeLabels ?? [], ...add.includes(FAILED_LABEL) ? [] : [FAILED_LABEL]])]
     for (const label of remove.filter(label => !add.includes(label)))
       await options.github.removeLabel(options.number, label)
     await options.github.addLabels(options.number, add)
-    const link = pullRequest ? `\n\nPull request: #${pullRequest.number}` : ''
-    const comment = await upsertStatus(options, `${STATUS_MARKER}\n${result.summary}${link}${footer(options.runUrl)}`)
+    // No link to the pull request in its own status comment.
+    const link = pullRequest && pullRequest.number !== options.report ? `\n\nPull request: #${pullRequest.number}` : ''
+    const notPosted = missed.length > 0 ? `\n\nReplies not posted: ${missed.join('; ')}.` : ''
+    const comment = await upsertStatus(options, `${STATUS_MARKER}\n${result.summary}${link}${notPosted}${footer(options.runUrl)}`)
     return {
       ok: true,
       report,
