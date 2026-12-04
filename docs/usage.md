@@ -44,9 +44,9 @@ In `cumulocity-ui-toolkit`, a `triage` run took about 12 minutes and a `fix` run
 
 ## Read the result
 
-**The status comment.** The agent keeps one comment on the issue and edits it in place on every run; a run started on its pull request keeps one there. It says what the agent did, what it found, and what evidence it has, and it links the run and the pull request.
+**The status comment.** The agent keeps one comment per playbook on the issue and edits it in place on every run of that playbook, so a `fix` run does not replace the `triage` answer; a run started on its pull request keeps one there. It says what the agent did, what it found, and what evidence it has, and it links the run and the pull request.
 
-**The labels** record what the runs reached. They add up: a later run removes `agent:failed` when it does not fail, but `agent:done`, `agent:needs-info`, and `agent:not-runtime-verified` stay until you remove them.
+**The labels** record what the agent's runs reached. `agent:done` and `agent:failed` exclude each other, and the last run's stays. A command whose agent never started, such as a mistyped playbook, changes no labels: its answer is in a separate comment. `agent:needs-info` and `agent:not-runtime-verified` stay until you remove them.
 
 | Label | Meaning |
 |---|---|
@@ -143,8 +143,9 @@ If something is missing, `triage` asks for it and adds `agent:needs-info`. Answe
 | What you see | What to do |
 |---|---|
 | `agent:failed`, and the status comment lists rules and files | The agent's commits broke a rule of the apply job (for example a change under `.github/`). Nothing was pushed. Start the run again with a request that excludes the change, or make it yourself |
-| `agent:failed`, "The world could not be pulled from the tenant" | The prepare job's log names the reason. For missing credentials, check the environment's secrets and that the caller passes them by name ([workflow.md](workflow.md#the-world)) |
-| `agent:failed`, and the run wrote no result | The agent stopped early, usually at the time or spend limit. The run's log and job summary show where it stopped. Commits it made are in the run's artifact |
+| "The world could not be pulled from the tenant" | The prepare job's log names the reason. For missing credentials, check the environment's secrets and that the caller passes them by name ([workflow.md](workflow.md#the-world)) |
+| `agent:failed`, and "the agent was stopped at the time limit" or "reached the budget" | The task did not fit one run. Split it (one package or app per issue or per request), or raise `timeout-minutes` or `max-budget-usd` in the calling workflow. The agent's commits and its uncommitted changes are in the run's artifact `c8y-ui-agent-result` |
+| `agent:failed`, and the run wrote no result | The agent stopped early for another reason. The run's log and job summary show where it stopped. Its commits are in the run's artifact |
 | A comment that the playbook does not exist, or is switched off in `.c8y-agent/config.yml` | Use a playbook from the list in the comment, or one that is not switched off |
 | A gap in the evidence (a request the emulator does not answer) | The emulator lacks a feature the app uses. This is a limit of the UI SDK, not of the app: report it in the SDK repository |
 | No 👀 on your command, and no run starts | Bots, quoted commands, people who are not owners, organization members, or collaborators, and review events on a pull request with a merge conflict start no run. Check the Actions tab: the filter job's log names the reason |

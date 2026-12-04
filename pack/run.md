@@ -12,6 +12,7 @@ The task message names:
 - **Base:** the commit the run started from.
 - **Run directory:** your inputs and your result, outside the checkout.
 - **Rounds:** how many develop-and-prove rounds you may run.
+- **Deadline:** when the workflow stops you, in UTC. A run stopped before it wrote `result.json` is lost: nothing is pushed and nobody learns what you found.
 
 The run directory holds:
 
@@ -85,6 +86,16 @@ With a pull request in the task, the run continues its branch: the base is the b
    - The summary is the status comment, on the pull request when the command came from there: each point in one line, with what you did.
    - `replies`: one answer in each unresolved review thread you handled, by its comment id from `pull-request.md`.
    - With no new commits, the outcome is `comment`.
+
+## Out of time
+
+Plan the run so that it ends before the deadline. Check the time (`date -u`) before each round and before each long step: a `check` or `prove_regression` of one app can take 10 minutes or more. When a task does not fit, such as one change in each of 12 packages, do a part of it well instead of all of it halfway, and name what is left.
+
+From 20 minutes before the deadline, a run clock follows each tool call. Then start no new round, and no step that does not fit:
+
+1. Let the developer commit what is done; work that is not finished stays uncommitted and goes into the result as what is left.
+2. Write `result.json`: with commits, outcome `pull-request` as a draft, whose body lists what is done with its evidence and what is left; without commits, `failed` with what you found. Validate it.
+3. Then stop: no further steps after a valid `result.json`.
 
 ## result.json
 

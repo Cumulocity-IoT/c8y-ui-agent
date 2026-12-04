@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { bundle } from '../src/bundle'
-import { check, UsageError } from '../src/check'
+import { bundle, WIP_MESSAGE } from '../src/bundle'
+import { BUNDLE_LIMITS, check, missingResult, UsageError } from '../src/check'
 import type { CheckOptions } from '../src/check'
 import { commit, repos, run, write } from './repo'
 import type { Repos } from './repo'
@@ -38,6 +38,20 @@ describe('check', () => {
     expect(agentRun({ version: 1, outcome: 'comment', summary: 'Triage.' }).ok).toBe(true)
     const report = check({ dir: r.fresh, resultFile: join(r.root, 'none.json'), base: r.base, defaultBranch: 'main', number: 12, playbook: 'fix' })
     expect(report.violations).toEqual([{ rule: 'result', message: 'the run wrote no result.json' }])
+    const stopped = check({ dir: r.fresh, resultFile: join(r.root, 'none.json'), base: r.base, defaultBranch: 'main', number: 12, playbook: 'fix', agent: { exit: 124, timeoutMinutes: 60 } })
+    expect(stopped.violations[0]?.message).toMatch(/^the agent was stopped at the time limit of 60 minutes/)
+  })
+
+  it('says why result.json is missing, as far as the agent\'s step tells', () => {
+    expect(missingResult()).toBe('the run wrote no result.json')
+    expect(missingResult({ exit: 0 })).toBe('the run wrote no result.json')
+    expect(missingResult({ exit: 124, timeoutMinutes: 60, budgetUsd: 10 })).toBe('the agent was stopped at the time limit of 60 minutes (timeout-minutes) before it wrote result.json: split the task into smaller ones, or raise timeout-minutes in the calling workflow')
+    expect(missingResult({ exit: 137, seconds: 3570, timeoutMinutes: 60 })).toMatch(/^the agent was stopped at the time limit of 60 minutes/)
+    expect(missingResult({ exit: 137, seconds: 700, timeoutMinutes: 60 })).toBe('the agent was killed (exit code 137) before it wrote result.json, for example because the runner ran out of memory')
+    expect(missingResult({ exit: 137 })).toMatch(/^the agent was killed/)
+    expect(missingResult({ exit: 1, result: 'error_max_budget_usd', budgetUsd: 10 })).toBe('the agent reached the budget of 10 USD (max-budget-usd) before it wrote result.json: split the task into smaller ones, or raise max-budget-usd in the calling workflow')
+    expect(missingResult({ exit: 1, result: 'error_max_turns' })).toBe('the agent reached its turn limit before it wrote result.json')
+    expect(missingResult({ exit: 1, result: 'error_during_execution' })).toBe('the agent exited with code 1 before it wrote result.json')
   })
 
   it('ties the outcome to the commits', () => {
@@ -220,5 +234,26 @@ describe('bundle', () => {
     const bundled = bundle({ dir: r.agent, base: r.base, file: join(r.root, 'b.bundle') })
     expect(bundled).toMatchObject({ commits: 0, uncommitted: ['loose.ts'] })
     expect(bundled.file).toBeUndefined()
+  })
+
+  it('with wip, commits the changes to tracked files and leaves untracked files out', () => {
+    commit(r.agent, { 'src/app.ts': 'one\n' })
+    write(r.agent, { 'src/app.ts': 'two\n', 'dist/out.js': 'x\n' })
+    const bundled = bundle({ dir: r.agent, base: r.base, file: join(r.root, 'b.bundle'), wip: true })
+    expect(bundled).toMatchObject({ commits: 2, uncommitted: ['dist/out.js'], wip: { committed: true } })
+    expect(run(r.agent, 'log', '-1', '--format=%s')).toBe(WIP_MESSAGE)
+    expect(run(r.agent, 'show', '--name-only', '--format=', 'HEAD')).toBe('src/app.ts')
+    expect(bundled.head).toBe(run(r.agent, 'rev-parse', 'HEAD'))
+
+    const clean = bundle({ dir: r.agent, base: r.base, file: join(r.root, 'c.bundle'), wip: true })
+    expect(clean).toMatchObject({ commits: 2, wip: { committed: false, reason: 'no changes to tracked files' } })
+  })
+
+  it('with wip, makes no commit past the bundle\'s commit limit', () => {
+    for (let i = 0; i < BUNDLE_LIMITS.commits; i++)
+      commit(r.agent, { 'src/app.ts': `${i}\n` })
+    write(r.agent, { 'src/app.ts': 'more\n' })
+    const bundled = bundle({ dir: r.agent, base: r.base, file: join(r.root, 'b.bundle'), wip: true })
+    expect(bundled).toMatchObject({ commits: BUNDLE_LIMITS.commits, uncommitted: ['src/app.ts'], wip: { committed: false, reason: `the run has ${BUNDLE_LIMITS.commits} commits, the most a bundle may hold` } })
   })
 })

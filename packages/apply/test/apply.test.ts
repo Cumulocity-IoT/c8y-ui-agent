@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { apply, FAILED_LABEL, pushEnv, STATUS_MARKER } from '../src/apply'
+import { apply, FAILED_LABEL, NOT_STARTED_MARKER, pushEnv, rejection, statusMarker } from '../src/apply'
 import type { ApplyOptions } from '../src/apply'
 import { bundle } from '../src/bundle'
 import { GitHub } from '../src/github'
@@ -57,6 +57,8 @@ function options(result: unknown, github: GitHub): ApplyOptions {
   return { dir: r.fresh, resultFile, bundleFile: bundled.file, base: r.base, defaultBranch: 'main', number: 12, playbook: 'fix', github, repository: 'o/r', botLogin: BOT, token: 't', remote: r.origin, runUrl: 'https://github.test/run/1' }
 }
 
+const MARKER = statusMarker('fix')
+
 describe('apply', () => {
   it('pushes the branch, opens the pull request, labels and comments', async () => {
     const head = commit(r.agent, { 'src/app.ts': 'fixed\n' })
@@ -75,14 +77,14 @@ describe('apply', () => {
     ])
     expect(calls[1]?.body).toEqual({ title: 'fix: x', body: 'Body', head: 'agent/12-fix', base: 'main', draft: false })
     expect(calls[4]?.body).toEqual({ labels: ['agent:done'] })
-    expect(calls[6]?.body).toEqual({ body: `${STATUS_MARKER}\nFixed the empty state.\n\nPull request: #40\n\n<sub>[Run](https://github.test/run/1)</sub>` })
+    expect(calls[6]?.body).toEqual({ body: `${MARKER}\nFixed the empty state.\n\nPull request: #40\n\n<sub>[Run](https://github.test/run/1)</sub>` })
   })
 
   it('updates the open pull request and only the App\'s status comment', async () => {
     commit(r.agent, { 'src/app.ts': 'fixed\n' })
     const { github, calls } = fakeGitHub({
       pulls: [{ number: 31, html_url: 'u' }],
-      comments: [{ id: 5, body: STATUS_MARKER, user: { login: 'someone' } }, { id: 6, body: `${STATUS_MARKER}\nold`, user: { login: BOT } }],
+      comments: [{ id: 5, body: MARKER, user: { login: 'someone' } }, { id: 6, body: `${MARKER}\nold`, user: { login: BOT } }],
     })
     await apply(options(PR, github))
     expect(calls.filter(c => c.method === 'PATCH').map(c => c.path)).toEqual(['/pulls/31', '/issues/comments/6'])
@@ -124,13 +126,16 @@ describe('apply', () => {
 
   it('rejects without pushing: a comment with the rules and agent:failed', async () => {
     commit(r.agent, { '.github/workflows/x.yml': 'on: push\n' })
-    const { github, calls } = fakeGitHub({ comments: [{ id: 5, body: STATUS_MARKER, user: { login: 'someone' } }] })
+    const { github, calls } = fakeGitHub({ comments: [{ id: 5, body: MARKER, user: { login: 'someone' } }] })
     const applied = await apply(options(PR, github))
     expect(applied.ok).toBe(false)
     expect(run(r.origin, 'branch', '--list', 'agent/*')).toBe('')
-    expect(calls.map(c => `${c.method} ${c.path.split('?')[0]}`)).toEqual(['GET /issues/12/comments', 'POST /issues/12/comments', 'POST /issues/12/labels'])
-    expect(String((calls[1]?.body as { body: string }).body)).toContain('- `github`: .github/workflows/x.yml is protected')
-    expect(calls[2]?.body).toEqual({ labels: [FAILED_LABEL] })
+    expect(calls.map(c => `${c.method} ${c.path.split('?')[0]}`)).toEqual(['GET /issues/12/comments', 'POST /issues/12/comments', 'DELETE /issues/12/labels/agent%3Adone', 'POST /issues/12/labels'])
+    const body = String((calls[1]?.body as { body: string }).body)
+    expect(body).toMatch(/^<!-- c8y-ui-agent:status:fix -->\n\*\*The run's result was rejected/)
+    expect(body).toContain('- `github`: .github/workflows/x.yml is protected')
+    expect(body).toContain('The run\'s commit is kept in its artifact `c8y-ui-agent-result` for 30 days.')
+    expect(calls[3]?.body).toEqual({ labels: [FAILED_LABEL] })
   })
 
   it('removes the label that started the run, also when it rejects the result', async () => {
@@ -141,7 +146,7 @@ describe('apply', () => {
     commit(r.agent, { '.github/workflows/x.yml': 'on: push\n' })
     const rejected = fakeGitHub()
     await apply({ ...options(PR, rejected.github), removeLabels: ['agent:fix'] })
-    expect(rejected.calls.map(c => `${c.method} ${c.path.split('?')[0]}`)).toEqual(['GET /issues/12/comments', 'POST /issues/12/comments', 'DELETE /issues/12/labels/agent%3Afix', 'POST /issues/12/labels'])
+    expect(rejected.calls.map(c => `${c.method} ${c.path.split('?')[0]}`)).toEqual(['GET /issues/12/comments', 'POST /issues/12/comments', 'DELETE /issues/12/labels/agent%3Afix', 'DELETE /issues/12/labels/agent%3Adone', 'POST /issues/12/labels'])
   })
 
   it('does not force-push over a branch that appeared after the check\'s checkout', async () => {
@@ -157,10 +162,38 @@ describe('apply', () => {
     expect(calls.at(-1)?.body).toEqual({ labels: [FAILED_LABEL] })
   })
 
-  it('adds agent:failed for outcome failed', async () => {
+  it('adds agent:failed and removes agent:done for outcome failed', async () => {
     const { github, calls } = fakeGitHub()
     await apply(options({ version: 1, outcome: 'failed', summary: 'Could not reproduce.' }, github))
+    expect(calls.filter(c => c.method === 'DELETE').map(c => c.path)).toEqual(['/issues/12/labels/agent%3Adone'])
     expect(calls.find(c => c.path === '/issues/12/labels')?.body).toEqual({ labels: [FAILED_LABEL] })
+  })
+
+  it('keeps one status comment per playbook, and leaves the comment of the older format alone', async () => {
+    const triage = { id: 8, body: `${statusMarker('triage')}\nTriaged.`, user: { login: BOT } }
+    const legacy = { id: 9, body: '<!-- c8y-ui-agent:status -->\nOld.', user: { login: BOT } }
+    const fix = fakeGitHub({ comments: [triage, legacy] })
+    await apply(options({ version: 1, outcome: 'failed', summary: 'Could not reproduce.' }, fix.github))
+    expect(fix.calls.filter(c => c.path.includes('/comments')).map(c => `${c.method} ${c.path.split('?')[0]}`)).toEqual(['GET /issues/12/comments', 'POST /issues/12/comments'])
+
+    const again = fakeGitHub({ comments: [triage, legacy] })
+    await apply({ ...options({ version: 1, outcome: 'comment', summary: 'Triaged again.' }, again.github), playbook: 'triage' })
+    expect(again.calls.find(c => c.method === 'PATCH')).toMatchObject({ path: '/issues/comments/8', body: { body: `${statusMarker('triage')}\nTriaged again.\n\n<sub>[Run](https://github.test/run/1)</sub>` } })
+  })
+
+  it('reports a run whose agent never started in one comment, and leaves the state labels alone', async () => {
+    const old = { id: 10, body: `${NOT_STARTED_MARKER}\nno playbook hi`, user: { login: BOT } }
+    const { github, calls } = fakeGitHub({ comments: [old] })
+    const failed = { version: 1, outcome: 'failed', summary: '**The agent cannot run `please`:** no playbook please' }
+    await apply({ ...options(failed, github), playbook: 'please', notStarted: true, removeLabels: ['agent:please'] })
+    expect(calls.filter(c => c.method !== 'GET').map(c => `${c.method} ${c.path}`)).toEqual(['DELETE /issues/12/labels/agent%3Aplease', 'PATCH /issues/comments/10'])
+    expect(String((calls.at(-1)?.body as { body: string }).body)).toMatch(/^<!-- c8y-ui-agent:not-started -->\n\*\*The agent cannot run `please`/)
+  })
+
+  it('names the kept commits in a rejection only when there are some', () => {
+    const violations = [{ rule: 'result', message: 'the run wrote no result.json' }]
+    expect(rejection(violations)).toBe('**The run\'s result was rejected. Nothing was pushed.**\n\n- `result`: the run wrote no result.json')
+    expect(rejection(violations, { commits: 3, runUrl: 'u' })).toContain('The run\'s 3 commits are kept in its artifact `c8y-ui-agent-result` for 30 days.\n\n<sub>[Run](u)</sub>')
   })
 
   it('fast-forwards the agent branch in a rework round, and accepts a re-run after the push', async () => {
@@ -233,7 +266,7 @@ describe('apply', () => {
 
   it('finds the status comment on a later page', async () => {
     const comments = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, body: 'x', user: { login: 'someone' } }))
-    comments[120] = { id: 121, body: STATUS_MARKER, user: { login: BOT } }
+    comments[120] = { id: 121, body: MARKER, user: { login: BOT } }
     const { github, calls } = fakeGitHub({ comments })
     await apply(options({ version: 1, outcome: 'comment', summary: 'Triage.' }, github))
     expect(calls.filter(c => c.method === 'GET').map(c => c.path)).toEqual(['/issues/12/comments?per_page=100&page=1', '/issues/12/comments?per_page=100&page=2'])

@@ -8,9 +8,24 @@ import type { GitHub, PullRequest } from './github'
 import type { AgentResult } from './result'
 import type { Violation } from './paths'
 
-/** Marks the status comment, together with the App's login as its author. */
-export const STATUS_MARKER = '<!-- c8y-ui-agent:status -->'
+/**
+ * Marks the status comment of one playbook, together with the App's login as its author: each playbook keeps its own
+ * comment, so a failed fix run does not replace the triage. Comments with the marker of v0.11.0 and before
+ * (`<!-- c8y-ui-agent:status -->`, one for all playbooks) are left as they are.
+ */
+export function statusMarker(playbook: string): string {
+  return `<!-- c8y-ui-agent:status:${playbook} -->`
+}
+
+/**
+ * Marks the one status comment for commands whose agent never started: an unknown or switched-off playbook, an
+ * invalid world.pull, a failed world pull. Its own prefix, so no playbook name can match it.
+ */
+export const NOT_STARTED_MARKER = '<!-- c8y-ui-agent:not-started -->'
+
 export const FAILED_LABEL = 'agent:failed'
+/** The label of a run that reached its result; it and agent:failed exclude each other, and the last run's stays. */
+export const DONE_LABEL = 'agent:done'
 
 export interface ApplyOptions extends CheckOptions {
   github: GitHub
@@ -31,6 +46,11 @@ export interface ApplyOptions extends CheckOptions {
    * (`number`), which also gets the labels.
    */
   report?: number
+  /**
+   * The agent never started (the workflow's playbook error or failed world pull): the status comment goes to the
+   * not-started comment, and the state labels stay as the last agent run left them.
+   */
+  notStarted?: boolean
   log?: (line: string) => void
 }
 
@@ -47,24 +67,38 @@ const oneLine = (text: string): string => text.replace(/\r?\n/g, ' ')
 
 const footer = (runUrl?: string): string => runUrl ? `\n\n<sub>[Run](${runUrl})</sub>` : ''
 
-export function rejection(violations: Violation[], runUrl?: string): string {
+/** The status comment of a rejected result, without its marker. */
+export function rejection(violations: Violation[], options: { commits?: number, runUrl?: string } = {}): string {
+  const commits = options.commits ?? 0
   return [
-    STATUS_MARKER,
     '**The run\'s result was rejected. Nothing was pushed.**',
     '',
     ...violations.map(v => `- \`${v.rule}\`: ${oneLine(v.message)}`),
-    '',
-    'The commits are kept in the run\'s artifacts.',
-  ].join('\n') + footer(runUrl)
+    ...commits > 0 ? ['', `The run's ${commits === 1 ? 'commit is' : `${commits} commits are`} kept in its artifact \`c8y-ui-agent-result\` for 30 days.`] : [],
+  ].join('\n') + footer(options.runUrl)
 }
 
+/** Creates or edits the playbook's status comment; `body` comes without the marker. */
 async function upsertStatus(options: ApplyOptions, body: string): Promise<number> {
   const target = options.report ?? options.number
+  const marker = options.notStarted ? NOT_STARTED_MARKER : statusMarker(options.playbook)
   const existing = (await options.github.comments(target))
-    .find(c => c.user?.login === options.botLogin && c.body?.includes(STATUS_MARKER))
+    .find(c => c.user?.login === options.botLogin && c.body?.includes(marker))
+  const text = `${marker}\n${body}`
   return existing
-    ? (await options.github.updateComment(existing.id, body)).id
-    : (await options.github.createComment(target, body)).id
+    ? (await options.github.updateComment(existing.id, text)).id
+    : (await options.github.createComment(target, text)).id
+}
+
+/**
+ * Marks the issue failed: agent:failed in, agent:done out, and the labels the run always removes. A run whose agent
+ * never started only removes those.
+ */
+async function markFailed(options: ApplyOptions): Promise<void> {
+  for (const label of new Set([...options.removeLabels ?? [], ...options.notStarted ? [] : [DONE_LABEL]]))
+    await options.github.removeLabel(options.number, label)
+  if (!options.notStarted)
+    await options.github.addLabels(options.number, [FAILED_LABEL])
 }
 
 /**
@@ -143,14 +177,12 @@ function push(options: ApplyOptions, report: CheckReport, head: string): void {
   }
 }
 
-/** Pushes nothing: the status comment names the rules, and agent:failed is added. */
+/** Pushes nothing: the status comment names the rules, agent:failed is added, and agent:done removed. */
 async function reject(options: ApplyOptions, report: CheckReport, violations: Violation[]): Promise<Applied> {
   options.log?.(`rejected: ${violations.length} violation(s)`)
   try {
-    const comment = await upsertStatus(options, rejection(violations, options.runUrl))
-    for (const label of options.removeLabels ?? [])
-      await options.github.removeLabel(options.number, label)
-    await options.github.addLabels(options.number, [FAILED_LABEL])
+    const comment = await upsertStatus(options, rejection(violations, { commits: report.commits, runUrl: options.runUrl }))
+    await markFailed(options)
     return { ok: false, report: { ...report, ok: false, violations }, comment }
   }
   catch (error) {
@@ -198,16 +230,23 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
       log(`pull request #${pullRequest.number}`)
     }
     const missed = result.replies?.length ? await postReplies(options, report.branch, result.replies, pullRequest) : []
-    const add = [...new Set([...result.labels?.add ?? [], ...result.outcome === 'failed' ? [FAILED_LABEL] : []])]
-    // A result that did not fail clears agent:failed from an earlier run, unless it adds it itself.
-    const remove = [...new Set([...result.labels?.remove ?? [], ...options.removeLabels ?? [], ...add.includes(FAILED_LABEL) ? [] : [FAILED_LABEL]])]
-    for (const label of remove.filter(label => !add.includes(label)))
-      await options.github.removeLabel(options.number, label)
-    await options.github.addLabels(options.number, add)
+    if (options.notStarted) {
+      for (const label of options.removeLabels ?? [])
+        await options.github.removeLabel(options.number, label)
+    }
+    else {
+      const add = [...new Set([...result.labels?.add ?? [], ...result.outcome === 'failed' ? [FAILED_LABEL] : []])]
+      // agent:failed and agent:done exclude each other: a result that did not fail clears agent:failed from an earlier
+      // run, and one that failed clears agent:done, unless it adds both itself.
+      const remove = [...new Set([...result.labels?.remove ?? [], ...options.removeLabels ?? [], add.includes(FAILED_LABEL) ? DONE_LABEL : FAILED_LABEL])]
+      for (const label of remove.filter(label => !add.includes(label)))
+        await options.github.removeLabel(options.number, label)
+      await options.github.addLabels(options.number, add)
+    }
     // No link to the pull request in its own status comment.
     const link = pullRequest && pullRequest.number !== options.report ? `\n\nPull request: #${pullRequest.number}` : ''
     const notPosted = missed.length > 0 ? `\n\nReplies not posted: ${missed.join('; ')}.` : ''
-    const comment = await upsertStatus(options, `${STATUS_MARKER}\n${result.summary}${link}${notPosted}${footer(options.runUrl)}`)
+    const comment = await upsertStatus(options, `${result.summary}${link}${notPosted}${footer(options.runUrl)}`)
     return {
       ok: true,
       report,
@@ -221,14 +260,11 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
     let comment: number | undefined
     try {
       comment = await upsertStatus(options, [
-        STATUS_MARKER,
         `**The result passed its checks, but writing it failed:** ${oneLine(message)}`,
         '',
         result.summary,
       ].join('\n') + footer(options.runUrl))
-      for (const label of options.removeLabels ?? [])
-        await options.github.removeLabel(options.number, label)
-      await options.github.addLabels(options.number, [FAILED_LABEL])
+      await markFailed(options)
     }
     catch (reportError) {
       log(`reporting the failure failed: ${(reportError as Error).message}`)

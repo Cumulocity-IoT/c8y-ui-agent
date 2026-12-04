@@ -46,6 +46,53 @@ export interface CheckOptions {
    * request. Without it, both are allowed.
    */
   playbookResult?: 'pull-request' | 'comment'
+  /** How the agent's step ended, for the message when result.json is missing. It names no target, so it may come from the agent job. */
+  agent?: AgentStop
+}
+
+/** How the agent's step ended: Claude Code's exit code, result subtype, and run time, and the workflow's limits. */
+export interface AgentStop {
+  /** Exit code of the agent's command: 124 when the workflow's time limit stopped it, 137 when it was killed. */
+  exit?: number
+  /** How long the agent's command ran, in seconds. */
+  seconds?: number
+  /** The subtype of Claude Code's result event, such as `error_max_budget_usd`. */
+  result?: string
+  /** The workflow's `timeout-minutes`. */
+  timeoutMinutes?: number
+  /** The workflow's `max-budget-usd`. */
+  budgetUsd?: number
+}
+
+/**
+ * Whether the time limit stopped the agent: `timeout` exits with 124 after TERM, and with 137 after KILL at the end of
+ * its grace period. 137 also comes from other kills, such as the out-of-memory killer, so it counts only when the
+ * agent ran until the limit (timeout-minutes less the workflow's minute).
+ */
+function timedOut(agent: AgentStop): boolean {
+  if (agent.exit === 124)
+    return true
+  return agent.exit === 137 && agent.seconds !== undefined && agent.timeoutMinutes !== undefined
+    && agent.seconds >= agent.timeoutMinutes * 60 - 60
+}
+
+/** Why the run has no result.json, as far as the agent's step tells. */
+export function missingResult(agent: AgentStop = {}): string {
+  if (timedOut(agent)) {
+    const limit = agent.timeoutMinutes === undefined ? '' : ` of ${agent.timeoutMinutes} minutes`
+    return `the agent was stopped at the time limit${limit} (timeout-minutes) before it wrote result.json: split the task into smaller ones, or raise timeout-minutes in the calling workflow`
+  }
+  if (agent.result === 'error_max_budget_usd') {
+    const limit = agent.budgetUsd === undefined ? '' : ` of ${agent.budgetUsd} USD`
+    return `the agent reached the budget${limit} (max-budget-usd) before it wrote result.json: split the task into smaller ones, or raise max-budget-usd in the calling workflow`
+  }
+  if (agent.result === 'error_max_turns')
+    return 'the agent reached its turn limit before it wrote result.json'
+  if (agent.exit === 137)
+    return 'the agent was killed (exit code 137) before it wrote result.json, for example because the runner ran out of memory'
+  if (agent.exit !== undefined && agent.exit !== 0)
+    return `the agent exited with code ${agent.exit} before it wrote result.json`
+  return 'the run wrote no result.json'
 }
 
 export interface CheckReport {
@@ -194,7 +241,7 @@ export function check(options: CheckOptions): CheckReport {
   let result: AgentResult | undefined
   const resultStat = statSync(options.resultFile, { throwIfNoEntry: false })
   if (!resultStat?.isFile()) {
-    violations.push({ rule: 'result', message: 'the run wrote no result.json' })
+    violations.push({ rule: 'result', message: missingResult(options.agent) })
   }
   else if (resultStat.size > LIMITS.resultBytes) {
     violations.push({ rule: 'result', message: `result.json: ${resultStat.size} bytes, at most ${LIMITS.resultBytes}` })

@@ -10,8 +10,9 @@ pack/
   playbooks/fix.md
   agents/developer.md          role c8y-ui-agent:developer
   agents/verifier.md           role c8y-ui-agent:verifier
-  hooks/hooks.json             PreToolUse: hooks/guard.mjs
+  hooks/hooks.json             PreToolUse: hooks/guard.mjs; PostToolUse and PostToolUseFailure: hooks/clock.mjs
   hooks/guard.mjs
+  hooks/clock.mjs
 ```
 
 ## Playbooks
@@ -57,6 +58,8 @@ The orchestrator runs `prove_regression` itself and gives the verifier the base 
 
 These are some of the changes the apply job rejects, not all: it also checks `.npmrc`, lockfiles, the `protect` list, and more ([result.md](result.md)).
 
+`hooks/clock.mjs` runs after every tool call, also a failed one (`PostToolUseFailure`), because near the deadline the agent often runs failing tests. From 20 minutes before the deadline in `C8Y_UI_AGENT_DEADLINE` (set by the workflow, [workflow.md](workflow.md#the-agent-job)), it adds the minutes left to the agent's context: start no new round, commit what is done, write `result.json`; from 8 minutes, write it now. Subagents get it too, and are told to commit and report back. Without the variable it says nothing. A tool call that runs past the deadline, such as a long `check`, gets no notice in time, so `run.md` asks the agent to check the time before long steps.
+
 The guard splits a shell command line into simple commands at `;`, `&`, `&&`, `|`, `||`, newlines, parentheses, backticks, and `$(`, outside quotes, and skips here-documents, so a commit message that mentions `git push` is not a command. It reads past variable assignments and wrappers with their options (`env`, `sudo`, `timeout`, `nice`, `xargs`, …). It prevents mistakes that would cost the run; it is not a security boundary. The agent can reach the same effects another way (a script, an alias), and the security model does not depend on it: the agent job holds no credential, and the apply job checks every result (D2).
 
 ## A run
@@ -73,4 +76,4 @@ The reusable workflow ([workflow.md](workflow.md)) prepares a run directory outs
 <run>/result.json        written by the agent
 ```
 
-The task message is plain text with the six fields that `run.md` describes: playbook, issue, pull request (`#<n>` or `none`), base, run directory, rounds. The issue thread and the pull request are never in the prompt: they are files that `run.md` marks as untrusted. With a pull request, `run.md`'s Rework rounds apply: the agent checks each review point against the code, answers points about the pull request itself with facts and leaves the decision to the maintainers, and answers in the review threads through `replies`. `mcp.json` names the servers as the verifier's tool list expects. `c8y-ui-apply` is on the `PATH`, for `validate`.
+The task message is plain text with the seven fields that `run.md` describes: playbook, issue, pull request (`#<n>` or `none`), base, run directory, rounds, deadline (UTC). `run.md`'s Out of time section tells the agent to plan for the deadline and, near it, to commit what is done and write a draft result with what is left: a run without `result.json` is lost. The issue thread and the pull request are never in the prompt: they are files that `run.md` marks as untrusted. With a pull request, `run.md`'s Rework rounds apply: the agent checks each review point against the code, answers points about the pull request itself with facts and leaves the decision to the maintainers, and answers in the review threads through `replies`. `mcp.json` names the servers as the verifier's tool list expects. `c8y-ui-apply` is on the `PATH`, for `validate`.
