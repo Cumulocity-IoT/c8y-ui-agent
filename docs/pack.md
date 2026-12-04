@@ -66,10 +66,11 @@ The reusable workflow ([workflow.md](workflow.md)) prepares a run directory outs
 ```
 <run>/system.md          run.md and the playbook, from c8y-ui-apply playbook in the context job
 <run>/context/issue.md   the issue thread, from the context job
-<run>/context/request.md the words after the command, if a comment started the run
+<run>/context/pull-request.md  the agent branch's open pull request: body, review threads, reviews, conversation
+<run>/context/request.md the words after the command, if a comment, review, or review comment started the run
 <run>/profile.json       c8y-ui-workbench profile
 <run>/mcp.json           the servers c8y-ui-workbench and c8y-web-sdk-knowledge
 <run>/result.json        written by the agent
 ```
 
-The task message is plain text with the five fields that `run.md` describes: playbook, issue, base, run directory, rounds. The issue thread is never in the prompt: it is a file that `run.md` marks as untrusted. `mcp.json` names the servers as the verifier's tool list expects. `c8y-ui-apply` is on the `PATH`, for `validate`.
+The task message is plain text with the six fields that `run.md` describes: playbook, issue, pull request (`#<n>` or `none`), base, run directory, rounds. The issue thread and the pull request are never in the prompt: they are files that `run.md` marks as untrusted. With a pull request, `run.md`'s Rework rounds apply: the agent checks each review point against the code, answers points about the pull request itself with facts and leaves the decision to the maintainers, and answers in the review threads through `replies`. `mcp.json` names the servers as the verifier's tool list expects. `c8y-ui-apply` is on the `PATH`, for `validate`.

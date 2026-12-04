@@ -244,3 +244,24 @@ Rejected:
 - A list of secret names in `world.pull`: see above.
 
 Decided on 2026-12-03.
+
+## D22: A command on the agent's pull request starts a rework round, which the agent acknowledges and answers
+
+A reviewer requested changes on cumulocity-ui-toolkit#150, and a maintainer wrote `@c8y-ui-agent fix check the comment from @reviewer` in its conversation. `route` skipped every command on a pull request, the filter job has no token to say so, and the run ended green with nothing on GitHub. Asking for changes meant copying the review into the issue.
+
+- **Triggers:** `@c8y-ui-agent` in the pull request's conversation (`issue_comment`), in a review's body (`pull_request_review` submitted), or on a line (`pull_request_review_comment` created), by an owner, member, or collaborator. A review without the handle starts nothing: a reviewer can comment in several passes and start one run, and a run costs up to an hour and the budget.
+- **The branch decides:** the pull request's branch `agent/<issue>-<playbook>` names the issue and the playbook, so every word after the handle is the request. The filter job cannot see the branch of an `issue_comment` on a pull request, so the context job reads it (`c8y-ui-apply target`) with the job token. A closed pull request, one from another branch, and one from a fork are refused with the reason. The run is then the rework round that D21 already continues: same branch, base, concurrency group, checks, and proof.
+- **The agent reads the review:** whenever the agent branch has an open pull request, also when the run started on the issue, the context job writes `pull-request.md`: the body, the review threads with their resolved and outdated state, the reviews, and the conversation, every body quoted. The threads come from GraphQL, because REST has no resolved state; unresolved ones come first, and resolved ones go first when the file is too long. The run prompt has the agent check each point against the code before acting on it, and leave points about the pull request itself (superseded, wrong approach) to the maintainers.
+- **Acknowledgment:** an acknowledge job reacts with 👀 to the command within about a minute, or comments the reason a pull request is refused. It mints an App token with issues and pull requests, not contents, so the App's key reaches two jobs now, not only the apply job (amends D19). It checks out nothing and runs only `c8y-ui-apply`. GraphQL `addReaction`, because REST has no reactions on reviews.
+- **Answers:** the status comment goes to the pull request the command came from (`--report`); labels stay on the issue. `result.json` gets `replies`, answers by review comment id, which the apply job posts only in threads of the agent branch's open pull request, after it pushed. A reply that fails or names another comment is listed in the status comment and does not fail the run.
+
+Known limits: GitHub runs no workflow for review events on a pull request with a merge conflict, and runs them with the caller's workflow file of the merge commit, so the caller must have the two triggers on the default branch and the pull request must merge cleanly; a command in the conversation always works. A run that a newer command replaced while it waited keeps its 👀 without a status comment.
+
+Rejected:
+
+- Every review that requests changes starts a run: a review in several passes would start several, and nobody chose to spend the budget.
+- Resolving the pull request in the filter job: it has no token, by design, and `issue_comment` carries no branch.
+- A "working" status comment at the start instead of a reaction: the status comment is edited in place, so it would overwrite the last run's result while the next one runs, and a run that a newer trigger replaced would say "working" for good.
+- Rejecting the result when a reply names an unknown comment: the code change is fine, and a lost reply is listed in the status comment.
+
+Decided on 2026-12-04.

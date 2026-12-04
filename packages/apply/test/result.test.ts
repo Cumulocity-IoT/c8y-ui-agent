@@ -59,4 +59,20 @@ describe('parseResult', () => {
     expect(errors({ ...PR, labels: { remove: [`agent:${'x'.repeat(45)}`] } })).toHaveLength(1)
     expect(parseResult(' '.repeat(LIMITS.resultBytes + 1)).ok).toBe(false)
   })
+
+  it('takes replies in review threads, one per comment, not with outcome failed', () => {
+    expect(parseResult(json({ ...PR, replies: [{ comment: 501, body: 'Added the date param in 1a2b3c.' }] })).ok).toBe(true)
+    expect(parseResult(json({ version: 1, outcome: 'comment', summary: 's', replies: [{ comment: 501, body: 'Not changed: …' }] })).ok).toBe(true)
+    expect(errors({ ...PR, replies: [{ comment: 501, body: 'a' }, { comment: 501, body: 'b' }, { comment: '7', body: '' }, { comment: 2, body: 'x', at: 1 }] })).toEqual([
+      'replies[1].comment: 501 has a reply already; one reply per comment',
+      'replies[2].comment: must be the id of a review comment, a positive integer',
+      'replies[2].body: must be a non-empty string',
+      'replies[3]."at": unknown field',
+    ])
+    expect(errors({ version: 1, outcome: 'failed', summary: 's', replies: [{ comment: 1, body: 'x' }] })).toEqual(['replies: not allowed with outcome failed'])
+    expect(errors({ ...PR, replies: {} })).toEqual(['replies: must be a list of { comment, body }'])
+    const many = Array.from({ length: LIMITS.replies + 1 }, (_, i) => ({ comment: i + 1, body: 'x' }))
+    expect(errors({ ...PR, replies: many })).toEqual([`replies: ${LIMITS.replies + 1} replies, at most ${LIMITS.replies}`])
+    expect(errors({ ...PR, replies: [{ comment: 1, body: 'x'.repeat(LIMITS.reply + 1) }] })).toEqual([`replies[0].body: ${LIMITS.reply + 1} characters, at most ${LIMITS.reply}`])
+  })
 })

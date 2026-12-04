@@ -7,21 +7,31 @@ import { apply } from './apply'
 import { bundle } from './bundle'
 import { check, PLAYBOOK, UsageError } from './check'
 import type { CheckOptions } from './check'
-import { writeContext } from './context'
+import { resolvePullRequest, writeContext } from './context'
 import { GitHub } from './github'
 import { listPlaybooks, PlaybookError, resolvePlaybook, runPrompt } from './playbook'
 import { parseResult } from './result'
 import { route, RouteError } from './route'
+import type { Trigger } from './route'
 import { openWorld, pullWorld, readWorld, sealWorld, worldBlob, WorldError, worldPath, worldPlan } from './world'
 import type { SealContext } from './world'
 
 const USAGE = `Usage:
   c8y-ui-apply route [--event <file>] [--event-name <name>]
                                              whether the event starts a run (filter job; default: GITHUB_EVENT_PATH,
-                                             GITHUB_EVENT_NAME); step outputs run, number, playbook, trigger, comment
-  c8y-ui-apply context --number <n> --playbook <name> --default-sha <sha> --out <dir> [--comment <id>]
-                                             the issue thread and the request as files, and the run's base (context job);
+                                             GITHUB_EVENT_NAME); step outputs run, number, playbook, trigger, comment,
+                                             pull-request (a command on a pull request), subject (its node id)
+  c8y-ui-apply target --pull-request <n>     the issue and playbook of the agent's pull request (context job): step
+                                             outputs number and playbook; exit 3 and step output error for another one;
                                              read token in GH_TOKEN, repository in GITHUB_REPOSITORY
+  c8y-ui-apply context --number <n> --playbook <name> --default-sha <sha> --out <dir>
+                       [--comment <id> --trigger <trigger>] [--pull-request <n>]
+                                             the issue thread, the open pull request, and the request as files, and the
+                                             run's base (context job); step outputs base, rework, stale, pull-request;
+                                             read token in GH_TOKEN, repository in GITHUB_REPOSITORY
+  c8y-ui-apply acknowledge --subject <node id> | --number <n> --error <text> [--run-url <url>]
+                                             react with eyes to the command that started the run, or answer a command
+                                             that cannot run (acknowledge job); App token in GH_TOKEN
   c8y-ui-apply validate <result.json>        check result.json (for the agent; exit 1 with the errors)
   c8y-ui-apply bundle --base <sha> --out <file> [--dir <checkout>]
                                              the agent's commits since the base as a git bundle
@@ -41,8 +51,9 @@ const USAGE = `Usage:
                                              the world, encrypted for this run (secret in C8Y_UI_AGENT_SEAL_SECRET,
                                              GITHUB_REPOSITORY, GITHUB_RUN_ID), and back
   c8y-ui-apply check <options>               check result and bundle in a fresh checkout; no token
-  c8y-ui-apply apply <options> --bot-login <login> [--run-url <url>] [--remove-label <label>]…
-                                             check again, then push, open the pull request, label and comment;
+  c8y-ui-apply apply <options> --bot-login <login> [--run-url <url>] [--remove-label <label>]… [--report <n>]
+                                             check again, then push, open the pull request, reply, label and comment;
+                                             --report: the pull request for the status comment (default: the issue);
                                              token in GH_TOKEN, repository in GITHUB_REPOSITORY
 
 Options of check and apply:
@@ -86,6 +97,11 @@ const { values, positionals } = parseArgs({
     'event-name': { type: 'string' },
     'default-sha': { type: 'string' },
     'comment': { type: 'string' },
+    'trigger': { type: 'string' },
+    'pull-request': { type: 'string' },
+    'report': { type: 'string' },
+    'subject': { type: 'string' },
+    'error': { type: 'string' },
     'help': { type: 'boolean', short: 'h' },
   },
 })
@@ -102,7 +118,7 @@ function github(): { github: GitHub, repository: string, token: string } {
   return { github: new GitHub({ token, repository }), repository, token }
 }
 
-function positive(name: 'number' | 'comment'): number {
+function positive(name: 'number' | 'comment' | 'pull-request' | 'report'): number {
   const value = required(name)
   if (!/^[1-9]\d{0,15}$/.test(value))
     throw new UsageError(`--${name} must be a positive integer, not ${value}`)
@@ -161,16 +177,48 @@ async function main(): Promise<number> {
       }
       output('run', String(routed.run))
       if (routed.run) {
-        output('number', String(routed.number))
-        output('playbook', routed.playbook)
+        const pull = 'pullRequest' in routed ? routed.pullRequest : undefined
+        const issue = 'number' in routed ? routed : undefined
+        output('number', issue ? String(issue.number) : '')
+        output('playbook', issue?.playbook ?? '')
+        output('pull-request', pull === undefined ? '' : String(pull))
         output('trigger', routed.trigger)
         output('comment', routed.comment === undefined ? '' : String(routed.comment))
-        log(`run: ${routed.playbook} on #${routed.number} (${routed.trigger})`)
+        output('subject', routed.subject ?? '')
+        log(issue ? `run: ${issue.playbook} on #${issue.number} (${routed.trigger})` : `run: the agent's pull request #${pull} (${routed.trigger})`)
       }
       else {
         log(`no run: ${routed.reason}`)
       }
       out(routed)
+      return 0
+    }
+    case 'target': {
+      const { github: client, repository } = github()
+      const target = await resolvePullRequest(client, positive('pull-request'), repository)
+      if (!target.ok) {
+        output('error', target.error)
+        log(target.error)
+        return 3
+      }
+      output('number', String(target.number))
+      output('playbook', target.playbook)
+      out(target)
+      return 0
+    }
+    case 'acknowledge': {
+      const { github: client } = github()
+      if (values.subject) {
+        if (!/^[\w=-]{1,100}$/.test(values.subject))
+          throw new UsageError(`--subject must be a node id, not ${values.subject}`)
+        await client.react(values.subject, 'EYES')
+        log('reacted with eyes')
+        return 0
+      }
+      const error = required('error').replace(/[\r\n]+/g, ' ')
+      const link = values['run-url'] ? `\n\n<sub>[Run](${values['run-url']})</sub>` : ''
+      await client.createComment(positive('number'), `**The agent did not start:** ${error}${link}`)
+      log('answered: the run did not start')
       return 0
     }
     case 'context': {
@@ -180,6 +228,11 @@ async function main(): Promise<number> {
       const defaultSha = required('default-sha')
       if (!/^[0-9a-f]{40}$/.test(defaultSha))
         throw new UsageError('--default-sha must be a full commit SHA')
+      const trigger = values.trigger as Trigger | undefined
+      if (trigger !== undefined && !['label', 'comment', 'dispatch', 'review', 'review-comment'].includes(trigger))
+        throw new UsageError(`--trigger must be label, comment, dispatch, review, or review-comment, not ${trigger}`)
+      if ((trigger === 'review' || trigger === 'review-comment') && !values['pull-request'])
+        throw new UsageError(`--trigger ${trigger} needs --pull-request`)
       const context = await writeContext({
         github: github().github,
         number: positive('number'),
@@ -187,10 +240,15 @@ async function main(): Promise<number> {
         defaultSha,
         out: resolve(required('out')),
         ...(values.comment ? { comment: positive('comment') } : {}),
+        ...(trigger ? { trigger } : {}),
+        ...(values['pull-request'] ? { pullRequest: positive('pull-request') } : {}),
       })
       output('base', context.base)
       output('rework', String(context.rework))
       output('stale', context.stale ?? '')
+      output('pull-request', context.pullRequest === undefined ? '' : String(context.pullRequest))
+      if (context.pullRequest !== undefined)
+        log(`the run continues pull request #${context.pullRequest}${context.omittedReview ? `; pull-request.md leaves out ${context.omittedReview} item(s) for size` : ''}`)
       if (context.stale)
         log(`the agent branch's pull requests are closed: the run starts from the default branch and replaces ${context.stale.slice(0, 12)}`)
       if (context.omitted > 0)
@@ -271,6 +329,7 @@ async function main(): Promise<number> {
         botLogin: required('bot-login'),
         runUrl: values['run-url'],
         removeLabels,
+        ...(values.report ? { report: positive('report') } : {}),
         log,
       })
       if (applied.pullRequest)

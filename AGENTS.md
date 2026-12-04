@@ -31,7 +31,7 @@ packages/apply/       @cumulocity-iot/c8y-ui-apply: result.json, the agent's git
   src/result.ts       result.json format and validation
   src/paths.ts        protected paths
   src/check.ts        the check in a fresh checkout, before any token
-  src/apply.ts        push, pull request, labels, status comment; src/github.ts the REST calls
+  src/apply.ts        push, pull request, replies, labels, status comment; src/github.ts the REST and GraphQL calls
   src/bundle.ts       the agent job's bundle; src/cli.ts the bin
   src/playbook.ts     playbook resolution: the pack's built-ins and .c8y-agent/playbooks/, the run prompt
   src/route.ts        the filter job: which event starts which run; src/context.ts the context job's files and base
