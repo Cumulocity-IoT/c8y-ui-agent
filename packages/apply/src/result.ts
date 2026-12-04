@@ -23,7 +23,7 @@ export const LABEL = /^agent:[a-z0-9][a-z0-9-]{0,43}$/
  * Labels the agent may add: the state labels. Not the playbook labels (`agent:<playbook>`): a label the App adds
  * starts workflows, so the agent could start another playbook, such as `setup`, or loop.
  */
-export const STATE_LABELS = ['agent:working', 'agent:needs-info', 'agent:needs-approval', 'agent:done', 'agent:failed', 'agent:not-runtime-verified']
+export const STATE_LABELS = ['agent:working', 'agent:needs-info', 'agent:needs-approval', 'agent:done', 'agent:failed', 'agent:not-runtime-verified', 'agent:suite-repair']
 
 export type Outcome = 'pull-request' | 'comment' | 'failed'
 

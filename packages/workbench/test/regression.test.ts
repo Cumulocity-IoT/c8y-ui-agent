@@ -108,14 +108,33 @@ describe('discard', () => {
 })
 
 describe('proveRegression', () => {
-  it('does not run without a product change', async () => {
+  it('runs a repair proof without a product change, and lists the changed test files no run loads', async () => {
     write('test/cypress/e2e/a.cy.ts', 'it("a", () => { expect(1).to.eq(2) })\n')
-    const result = await proveRegression({ target: { repo, world: 'w.json', e2eRoot: 'test' }, app: basename(repo), base })
-    expect(result.verdict).toBe('not-proven')
-    expect(result.reasons[0]).toContain('no product change')
-    expect(result.runs).toEqual([])
+    write('test/scripts/run.mts', 'export {}\n')
+    const result = await proveRegression({ target: { repo, world: 'w.json', e2eRoot: 'test' }, app: basename(repo), base, specs: ['test/cypress/e2e/a.cy.ts'] })
+    expect(result.proof).toBe('repair')
+    expect(result.productFiles).toEqual([])
+    expect(result.unexercised).toEqual(['test/scripts/run.mts'])
+    // No lockfile in the fixture: the install fails on both sides, after the checkouts.
+    expect(result.verdict).toBe('inconclusive')
+    expect(result.reasons[0]).toContain('install failed')
     expect(git('worktree', 'list').split('\n')).toHaveLength(1)
-  })
+  }, 20_000)
+
+  it('does not run a repair proof of specs the base does not have', async () => {
+    write('test/cypress/e2e/new.cy.ts', 'it("new", () => {})\n')
+    const result = await proveRegression({ target: { repo, world: 'w.json', e2eRoot: 'test' }, app: basename(repo), base })
+    expect(result).toMatchObject({ proof: 'repair', verdict: 'not-proven', runs: [] })
+    expect(result.reasons[0]).toContain('none of the specs exists on the base commit')
+    expect(git('worktree', 'list').split('\n')).toHaveLength(1)
+  }, 20_000)
+
+  it('runs a regression proof with a product change', async () => {
+    write('src/app.ts', 'export const a = 2\n')
+    write('test/cypress/e2e/a.cy.ts', 'changed\n')
+    const result = await proveRegression({ target: { repo, world: 'w.json', e2eRoot: 'test' }, app: basename(repo), base })
+    expect(result).toMatchObject({ proof: 'regression', productFiles: ['src/app.ts'], unexercised: [], verdict: 'inconclusive' })
+  }, 20_000)
 
   it('discards the worktrees of proofs whose process is gone', async () => {
     const stale = mkdtempSync(join(tmpdir(), 'c8y-ui-workbench-proof-'))
@@ -136,7 +155,7 @@ describe('proveRegression', () => {
       git('worktree', 'remove', '--force', join(running, 'base'))
       rmSync(running, { recursive: true, force: true })
     }
-  })
+  }, 20_000)
 
   it('deletes discarded proof directories that were left behind', async () => {
     const temp = mkdtempSync(join(tmpdir(), 'c8y-ui-workbench-proof-'))

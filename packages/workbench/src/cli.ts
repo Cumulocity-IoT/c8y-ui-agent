@@ -214,7 +214,7 @@ async function main(): Promise<void> {
       const signal = interruptible(progress)
       const result = await proveRegression({ target: requireWorld(target()), app, base: values.base, specs: values.spec, tests: values.test, log: progress, signal })
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-      process.exitCode = result.verdict === 'regression' ? 0 : 1
+      process.exitCode = result.verdict === 'regression' || result.verdict === 'repair' ? 0 : 1
       return
     }
     default:

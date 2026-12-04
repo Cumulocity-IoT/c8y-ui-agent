@@ -182,13 +182,16 @@ export function createServer(target: Target, profile?: Profile): Workbench {
       + 'all on the emulated tenant. Verdict "regression": the tests fail on the base in their own body and pass on the change. "observed": the same, '
       + 'but an emulator gap may explain it. "not-proven": they pass on the base, fail only in a hook, or fail or are flaky on the change. '
       + '"inconclusive": a build or run failed. Test files are the files under the e2e root; everything else counts as the product change. '
+      + 'Without a product change it is a repair proof ("proof": "repair"): the base runs its own versions of the specs, and the verdict "repair" means '
+      + 'they fail there (also in a hook, or not loading), and the change\'s pass twice without losing or skipping a test of the base. "unexercised" '
+      + 'lists changed test files no run loads (a script that starts the runner): the proof does not cover them. '
       + 'Both sides run in git worktrees with a fresh install; files git ignores reach neither. Commit or keep the change in the working tree; '
       + 'it is not modified. One proof or check at a time; takes 2 to 10 minutes.',
     inputSchema: {
       app: z.string().describe('App name from list_apps'),
       base: z.string().optional().describe('Commit without the change (default: merge base with the remote default branch)'),
-      specs: z.array(z.string()).optional().describe('Spec files relative to the repository (default: the changed spec files)'),
-      tests: z.array(z.string()).optional().describe('Tests that must prove the change, as "<spec> › <suite> › <test>" with the spec relative to the e2e root (default: any test of the specs)'),
+      specs: z.array(z.string()).optional().describe('Spec files relative to the repository (default: the changed spec files; required when only support, config, or script files changed)'),
+      tests: z.array(z.string()).optional().describe('Tests that must prove the change, as "<spec> › <suite> › <test>" with the spec relative to the e2e root (default: any test of the specs; for a repair, they must run and pass on the change)'),
     },
   }, async ({ app, base, specs, tests }, extra) => exclusive('prove_regression', extra, (signal, log) => proveRegression({ target, app, base, specs, tests, signal, log })))
 

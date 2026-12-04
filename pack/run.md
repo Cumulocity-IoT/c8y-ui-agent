@@ -54,6 +54,7 @@ You orchestrate. You do not change product code or tests yourself. To reproduce 
 | `static` | Lint, type check, and unit tests pass |
 | `observed` | Static, plus a reproduction on the emulator: screenshots or an e2e run |
 | `regression` | Observed, plus the `prove_regression` verdict `regression`: a test that fails on the base commit and passes with the change |
+| `repair` | Observed, plus the `prove_regression` verdict `repair` for a change to the tests only: the base's own tests fail, and the change's pass twice without losing a test of the base. It proves the suite works again, not a product fix; the playbook says when it is enough |
 
 An emulator gap is not a bug of the app: when a reproduction or a test hits a request the emulator does not answer (a gap in `check` or `screenshot`), say so instead of "cannot reproduce" or "fixed".
 
@@ -102,6 +103,6 @@ Write `<run directory>/result.json` last, then run `c8y-ui-apply validate <run d
 ```
 
 - `outcome`: `pull-request` with commits; `comment` without commits; `failed` when you could not reach the playbook's result and made no commits. With commits, the outcome is always `pull-request`: a draft when the evidence is missing. The playbook says which outcomes it allows.
-- `labels.add`: state labels only: `agent:done`, `agent:needs-info`, `agent:failed`, `agent:not-runtime-verified`.
+- `labels.add`: state labels only: `agent:done`, `agent:needs-info`, `agent:failed`, `agent:not-runtime-verified`, `agent:suite-repair`.
 - `replies`: only in a rework round, at most 50, one per thread: `comment` is a comment id of the thread as `pull-request.md` shows it. Say what changed, with the commit, or why not. The apply job posts them in the threads of the open pull request only.
 - `summary`, the pull request body, and the replies are read by people on GitHub: what you found and did, and the evidence. No credentials, tokens, environment values, local paths, or raw logs. Screenshots stay on the runner: describe what they show.

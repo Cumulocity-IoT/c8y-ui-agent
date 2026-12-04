@@ -27,7 +27,7 @@ Everything the agent job produces is untrusted: the agent can change any file on
 | `version` | Yes | `1` |
 | `outcome` | Yes | `pull-request`: the bundle holds commits for a pull request. `comment`: no commits, only the status comment. `failed`: the playbook did not reach its result; no commits, and the apply job adds `agent:failed`. |
 | `summary` | Yes | The status comment, Markdown, at most 60,000 characters |
-| `labels.add` | No | State labels only: `agent:working`, `agent:needs-info`, `agent:needs-approval`, `agent:done`, `agent:failed`, `agent:not-runtime-verified`. Playbook labels (`agent:fix`) start runs when the App adds them, so the agent cannot add them. |
+| `labels.add` | No | State labels only: `agent:working`, `agent:needs-info`, `agent:needs-approval`, `agent:done`, `agent:failed`, `agent:not-runtime-verified`, `agent:suite-repair`. Playbook labels (`agent:fix`) start runs when the App adds them, so the agent cannot add them. |
 | `labels.remove` | No | Any `agent:<name>` label (lowercase letters, digits, hyphens; at most 50 characters). With `labels.add`, at most 10 labels. |
 | `pullRequest` | With `pull-request` only | `title` (one line, at most 256 characters), `body` (at most 60,000 characters), `draft` (default `false`) |
 | `replies` | No; not with `failed` | Answers in review threads of the agent branch's open pull request: at most 50, each `{ "comment": <review comment id>, "body": "<at most 10,000 characters>" }`, one per comment id |
