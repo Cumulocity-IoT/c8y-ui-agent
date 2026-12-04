@@ -237,6 +237,9 @@ describe('bundle', () => {
   })
 
   it('with wip, commits the changes to tracked files and leaves untracked files out', () => {
+    // As the workflow's prepare step does: the identity is in the checkout's configuration.
+    run(r.agent, 'config', 'user.name', 'c8y-ui-agent[bot]')
+    run(r.agent, 'config', 'user.email', 'c8y-ui-agent[bot]@users.noreply.github.com')
     commit(r.agent, { 'src/app.ts': 'one\n' })
     write(r.agent, { 'src/app.ts': 'two\n', 'dist/out.js': 'x\n' })
     const bundled = bundle({ dir: r.agent, base: r.base, file: join(r.root, 'b.bundle'), wip: true })
@@ -247,6 +250,13 @@ describe('bundle', () => {
 
     const clean = bundle({ dir: r.agent, base: r.base, file: join(r.root, 'c.bundle'), wip: true })
     expect(clean).toMatchObject({ commits: 2, wip: { committed: false, reason: 'no changes to tracked files' } })
+  })
+
+  it('with wip, reports a commit that git refuses instead of failing', () => {
+    // A git command that timeout killed leaves its lock behind.
+    write(r.agent, { 'src/app.ts': 'two\n', '.git/index.lock': '' })
+    const bundled = bundle({ dir: r.agent, base: r.base, file: join(r.root, 'b.bundle'), wip: true })
+    expect(bundled).toMatchObject({ commits: 0, uncommitted: ['src/app.ts'], wip: { committed: false } })
   })
 
   it('with wip, makes no commit past the bundle\'s commit limit', () => {
