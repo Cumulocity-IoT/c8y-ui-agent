@@ -34,7 +34,7 @@ describe('parseResult', () => {
 
   it('adds state labels only, and removes any agent: label', () => {
     expect(errors({ ...PR, labels: { add: ['agent:setup'], remove: ['agent:fix'] } })).toEqual([
-      'labels.add: agent:setup is not a state label (agent:working, agent:needs-info, agent:needs-approval, agent:done, agent:failed, agent:not-runtime-verified)',
+      'labels.add: agent:setup is not a state label (agent:working, agent:needs-info, agent:needs-approval, agent:done, agent:failed, agent:not-runtime-verified, agent:suite-repair)',
     ])
   })
 

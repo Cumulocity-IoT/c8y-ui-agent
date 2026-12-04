@@ -46,13 +46,14 @@ In `cumulocity-ui-toolkit`, a `triage` run took about 12 minutes and a `fix` run
 
 **The status comment.** The agent keeps one comment on the issue and edits it in place on every run; a run started on its pull request keeps one there. It says what the agent did, what it found, and what evidence it has, and it links the run and the pull request.
 
-**The labels** record what the runs reached. They add up: a later run removes `agent:failed` when it does not fail, but `agent:done`, `agent:needs-info`, and `agent:not-runtime-verified` stay until you remove them.
+**The labels** record what the runs reached. They add up: a later run removes `agent:failed` when it does not fail, but `agent:done`, `agent:needs-info`, `agent:not-runtime-verified`, and `agent:suite-repair` stay until you remove them.
 
 | Label | Meaning |
 |---|---|
 | `agent:done` | The run reached its result: a triage comment, or a pull request |
 | `agent:needs-info` | The agent asked for information in the status comment. Answer in the thread, then start the run again |
-| `agent:not-runtime-verified` | The pull request has no `regression` proof. It is a draft, and its body says which evidence is missing and why |
+| `agent:not-runtime-verified` | The pull request has no proof that the fix works: no `regression`, nor a `repair` that proves it. It is a draft, and its body says which evidence is missing and why |
+| `agent:suite-repair` | The fix repairs the test suite, not the product: only test files changed, and `prove_regression` showed the base's tests fail and the change's pass without losing one (`repair`). Check the body's Unexercised files: changed scripts no run loads are not covered |
 | `agent:failed` | The run did not reach a result, or the apply job rejected it. The status comment names the reason |
 
 **The pull request** of a `fix` run has the title `fix(<app>): <summary> (#<issue>)`. The playbook asks for this content in the body; #150 in the [example](#example-issue-to-pull-request) used these headings:
@@ -67,7 +68,7 @@ In `cumulocity-ui-toolkit`, a `triage` run took about 12 minutes and a `fix` run
 - **For a maintainer**, if any: files the change makes out of date that the agent may not change, such as an `AGENTS.md`, with the text to change.
 - `Closes #<issue>`, so the issue closes when the pull request merges.
 
-The pull request is a draft when the proof is not `regression` or the verifier has open findings. A draft is a finished proposal with weaker evidence, not unfinished work: read the Evidence section to decide whether the evidence is enough.
+The pull request is a draft when the proof is neither `regression` nor a `repair` that proves the fix, or the verifier has open findings. A draft is a finished proposal with weaker evidence, not unfinished work: read the Evidence section to decide whether the evidence is enough.
 
 ## Ask for changes
 

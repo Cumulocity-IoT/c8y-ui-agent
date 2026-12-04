@@ -266,3 +266,21 @@ Rejected:
 - Rejecting the result when a reply names an unknown comment: the code change is fine, and a lost reply is listed in the status comment.
 
 Decided on 2026-12-04.
+
+## D23: A change to the tests only gets a repair proof
+
+cumulocity-ui-toolkit#150 fixed a broken e2e suite: specs, a support file, and the script that starts Cypress. `check` showed 44 passed and 6 failed on the base, and 50 passed with the change. `prove_regression` returned `not-proven` without a run, because no product file changed, so the pull request became a draft with `agent:not-runtime-verified`, and every repair of a suite would end the same way (#23).
+
+- **Same tool, a second proof.** Without a product change, `prove_regression` runs a repair proof (`proof: "repair"`, verdict `repair`) instead of stopping. The base runs its own versions of the specs, not the change's: copying the change's tests in, as for `regression`, would compare the change with itself. Rules in `evaluateRepair()` ([prove-regression.md](prove-regression.md#repair)).
+- **Every base failure counts:** a failed hook, a spec that does not load, a runner crash. For a regression these prove nothing about the product; for a repair they are what is broken.
+- **No coverage lost.** A verdict for test changes lets the agent "fix" a product bug by editing its tests. Every test the base reported must run on the change, one that ran must not become pending or skipped, a renamed test counts as removed, and no change run has more pending or skipped tests than the base. The playbook accepts `repair` as the proof of a `fix` only when the acceptance criteria are about the suite and no existing assertion changed.
+- **Not a draft.** A `repair` that proves the fix gives a regular pull request with `agent:done` and the new state label `agent:suite-repair`, so a reviewer sees that the product did not change and the evidence is a working suite.
+- **Unexercised files, for both proofs.** The workbench runs specs through the UI SDK's `runE2e`, never through the repository's scripts, so #150's `test/scripts/e2e-mock.mts` (one Cypress process per spec) was not part of any run. The result lists changed test files that no spec, runner config, or support file loads (`unexercised`), and the pull request body names them.
+
+Rejected:
+
+- Accepting the before and after `check` runs as the proof: `check` runs the checkout as it is, with its installed dependencies and ignored files, and only once; the proof builds both sides from git and runs the change twice.
+- Running the repository's own e2e script in the proof, to cover files like `e2e-mock.mts`: a second, script-driven run path without per-test results. Listing the files is enough for a reviewer.
+- A draft for every repair: the label already marks it, and a draft would hide that the suite was proven to work.
+
+Decided on 2026-12-04.

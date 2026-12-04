@@ -1,8 +1,10 @@
 // prove_regression: run the changed e2e tests on the base commit without the product change, then twice on the
-// change, and decide whether they prove it (evaluate.ts).
+// change, and decide whether they prove it (evaluate.ts). Without a product change, a repair proof: the base runs its
+// own tests, and the change must repair them without losing one (evaluateRepair).
 //
 // Both sides are built the same way, outside the repository's checkout: two git worktrees of the base commit, one with
-// the change's test files copied in (the base), one with all changed files (the change), each with a fresh install.
+// the change's test files copied in (the base; for a repair, none), one with all changed files (the change), each with
+// a fresh install.
 // Files that git ignores (cypress.env.json, .env, build output) reach neither side, so they cannot make a test fail on
 // one side only. The checkout itself is not modified.
 import { spawn } from 'node:child_process'
@@ -10,8 +12,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, posix, relative, resolve } from 'node:path'
-import { evaluate } from './evaluate'
+import { baseFailures, evaluate, evaluateRepair } from './evaluate'
 import type { Evaluation } from './evaluate'
+import { unexercisedFiles } from './reach'
 import { e2eConfigFile, resolveApp, WorkbenchError } from './target'
 import type { Target } from './target'
 import { runTests, testRunner } from './tests'
@@ -36,6 +39,8 @@ export interface ProveRegressionOptions {
 
 export interface RegressionResult extends Evaluation {
   app: string
+  /** `regression` with a product change; `repair` when every changed file is a test file. */
+  proof: 'regression' | 'repair'
   /** The base commit. */
   base: string
   /** The change: HEAD, plus uncommitted and untracked files. */
@@ -47,6 +52,11 @@ export interface RegressionResult extends Evaluation {
   productFiles: string[]
   /** Untracked build and test output in the checkout (dist/, .angular/, test-results/, …): left out on both sides. */
   ignoredFiles: string[]
+  /**
+   * Changed test files that a run of the specs does not load (no spec, config, or support file imports them, such as a
+   * script that starts the runner): the proof says nothing about them.
+   */
+  unexercised: string[]
   runs: TestRun[]
 }
 
@@ -268,7 +278,8 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
   const e2eRoot = inside(repo, target.e2eRoot ?? '.', 'the e2e root')
   const scoped: Target = { ...target, repo, e2eRoot }
   const app = resolveApp(repo, options.app)
-  const runner = testRunner(scoped, resolve(repo, e2eRoot), e2eConfigFile(scoped, app))
+  const configFile = e2eConfigFile(scoped, app)
+  const runner = testRunner(scoped, resolve(repo, e2eRoot), configFile)
   const baseRef = options.base ?? await defaultBase(repo)
   const base = (await git(repo, 'rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`)).trim()
   const head = (await git(repo, 'rev-parse', 'HEAD')).trim()
@@ -283,18 +294,20 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
   if (specs.length === 0)
     throw new WorkbenchError(`no spec files changed since ${base.slice(0, 12)} under ${e2eRoot === '.' ? 'the repository' : e2eRoot}; name them with specs`)
   const dirty = changes.length > 0 && (await git(repo, 'status', '--porcelain')).trim() !== ''
+  // Without a product change, both sides would run the same code: a failure on one side only is chance, not proof of a
+  // product fix. What such a change can show is a repair of the suite: the base runs its own tests instead.
+  const proof: RegressionResult['proof'] = productFiles.length === 0 ? 'repair' : 'regression'
   const result = {
     app: app.name,
+    proof,
     base,
     head: dirty ? `${head} with uncommitted changes` : head,
     specs,
     testFiles: testFiles.map(c => c.path),
     productFiles,
     ignoredFiles: ignored,
+    unexercised: unexercisedFiles(repo, e2eRoot, specs, testFiles.filter(c => !c.deleted).map(c => c.path), configFile),
   }
-  // Without a product change, both sides run the same code: a failure on one side only is chance, not proof.
-  if (productFiles.length === 0)
-    return { ...result, verdict: 'not-proven', reasons: ['no product change: every changed file is a test file, so both sides run the same code'], proving: [], tests: [], gaps: [], runs: [] }
 
   // The steps until the install take no signal: check it between them, so that an aborted proof creates nothing more.
   signal?.throwIfAborted()
@@ -303,9 +316,9 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
   const checkouts = { base: join(temp, 'base'), change: join(temp, 'change') }
   try {
     await writeFile(join(temp, 'pid'), String(process.pid))
-    log(`checkouts of ${base.slice(0, 12)}: base with ${testFiles.length} test files, change with ${changes.length} changed files`)
+    log(`checkouts of ${base.slice(0, 12)}: base with ${proof === 'repair' ? 'its own tests' : `${testFiles.length} test files`}, change with ${changes.length} changed files`)
     try {
-      await prepareCheckout(repo, base, testFiles, checkouts.base, signal)
+      await prepareCheckout(repo, base, proof === 'repair' ? [] : testFiles, checkouts.base, signal)
       await prepareCheckout(repo, base, changes, checkouts.change, signal)
     }
     catch (error) {
@@ -313,6 +326,10 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
       const failed: TestRun = { label: 'checkout', runner, outcome: 'error', tests: [], gaps: [], error: `checkout failed: ${(error as Error).message}` }
       return { ...result, ...evaluate(failed, [], { specs: [], tests: options.tests }), runs: [failed] }
     }
+    // A repair runs the base's own tests: the specs that exist there. A spec new on the change has nothing to repair.
+    const baseSpecs = proof === 'repair' ? specs.filter(spec => existsSync(join(checkouts.base, spec))) : specs
+    if (baseSpecs.length === 0)
+      return { ...result, verdict: 'not-proven', reasons: ['none of the specs exists on the base commit: a repair proof runs the base\'s own tests, and new specs have none to repair'], proving: [], tests: [], gaps: [], runs: [] }
     log('installing dependencies in both checkouts')
     const [baseInstall, changeInstall] = await both(installCheckout(checkouts.base, scoped, runner, 'base', signal), installCheckout(checkouts.change, scoped, runner, 'change', signal))
     if (baseInstall || changeInstall) {
@@ -320,23 +337,30 @@ export async function proveRegression(options: ProveRegressionOptions): Promise<
       return { ...result, ...evaluate(failed[0]!, failed.slice(1), { specs: [], tests: options.tests }), runs: failed }
     }
 
-    const specsInRoot = specs.map(spec => posix.relative(e2eRoot === '.' ? '' : e2eRoot, spec))
-    const runOn = (dir: string, label: string): Promise<TestRun> => {
-      log(`${label}: running ${specs.length} spec(s)`)
-      return runTests({ target: scoped, app, checkout: dir, specs, label, signal }).then((run) => {
+    const inRoot = (list: string[]): string[] => list.map(spec => posix.relative(e2eRoot === '.' ? '' : e2eRoot, spec))
+    const runOn = (dir: string, label: string, list = specs): Promise<TestRun> => {
+      log(`${label}: running ${list.length} spec(s)`)
+      return runTests({ target: scoped, app, checkout: dir, specs: list, label, signal }).then((run) => {
         log(`${label}: ${run.outcome}${run.outcome === 'completed' ? `, ${run.tests.filter(t => t.state === 'failed').length} of ${run.tests.length} tests failed` : ''}`)
         return run
       })
     }
     const [baseRun, first] = options.parallel === false
-      ? [await runOn(checkouts.base, 'base'), await runOn(checkouts.change, 'change 1')]
-      : await both(runOn(checkouts.base, 'base'), runOn(checkouts.change, 'change 1'))
+      ? [await runOn(checkouts.base, 'base', baseSpecs), await runOn(checkouts.change, 'change 1')]
+      : await both(runOn(checkouts.base, 'base', baseSpecs), runOn(checkouts.change, 'change 1'))
     // A second run on the change catches flaky tests. Skipped when the first round already decides: a run did not
-    // complete, or no test failed on the base in its own body.
+    // complete, or the base gives the change nothing to prove (no test failed in its own body; for a repair, the base
+    // passes).
     const runs = [baseRun, first]
-    if (baseRun.outcome === 'completed' && first.outcome === 'completed' && baseRun.tests.some(t => t.state === 'failed' && t.failedIn === 'test'))
+    const decided = proof === 'repair'
+      ? baseRun.outcome === 'build-failed' || baseFailures(baseRun, inRoot(baseSpecs)).length === 0
+      : baseRun.outcome !== 'completed' || !baseRun.tests.some(t => t.state === 'failed' && t.failedIn === 'test')
+    if (first.outcome === 'completed' && !decided)
       runs.push(await runOn(checkouts.change, 'change 2'))
-    return { ...result, ...evaluate(baseRun, runs.slice(1), { specs: specsInRoot, tests: options.tests }), runs }
+    const evaluation = proof === 'repair'
+      ? evaluateRepair(baseRun, runs.slice(1), { specs: inRoot(specs), baseSpecs: inRoot(baseSpecs), tests: options.tests })
+      : evaluate(baseRun, runs.slice(1), { specs: inRoot(specs), tests: options.tests })
+    return { ...result, ...evaluation, runs }
   }
   finally {
     await discard(repo, temp)

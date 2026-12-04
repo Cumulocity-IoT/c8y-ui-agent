@@ -15,7 +15,7 @@ Requires Node 22.13 or later, a repository with its dependencies installed (pnpm
 | `preview_down` | `id` (optional) | Stops one preview, or all |
 | `screenshot` | `id`, `path`, `waitFor`, `selector`, `fullPage`, `width`, `height`, `language`, `name` (all but `id` optional) | A PNG of a preview's page in headless Chromium (default 1440×900, language `en`), its file, and what went wrong while it loaded: console errors, failed requests, and unexpected emulator gaps. `path` is the route (`#/device/1`); `selector` captures one element. Waits until no request is in flight and the DOM has not changed for 1 s, and finishes animations that end (`settled`), at most 15 s: live widgets that keep changing the page give `settled: false` after 15 s. Failed requests leave out the 404 and 405 responses a fresh tenant gives too and requests the page canceled. Images over 8000 px a side or 3.75 MB (long `fullPage` captures) come back as a file path only. 3 to 5 seconds. |
 | `check` | `app`, `specs` (optional) | One e2e run on the working tree as it is, on a fresh emulated tenant: status `passed`, `failed`, `build-failed` or `error`, test counts, failures with where and why, tests that passed only on a retry, and unexpected emulator gaps. Default: every spec of the app's runner config. A named spec that reports no tests fails the check; when every test is pending, the status is `error`. The quick check between edits; `prove_regression` is the proof. 10 seconds to a few minutes. |
-| `prove_regression` | `app`, `base`, `specs`, `tests` (all but `app` optional) | One at a time, and not while a `check` runs. Verdict `regression`, `observed`, `not-proven` or `inconclusive`, with reasons, per-test outcomes of the base run and two change runs, and the emulator gaps. 3 to 10 minutes. Rules: [docs/prove-regression.md](https://github.com/Cumulocity-IoT/c8y-ui-agent/blob/main/docs/prove-regression.md). |
+| `prove_regression` | `app`, `base`, `specs`, `tests` (all but `app` optional) | One at a time, and not while a `check` runs. Verdict `regression`, `observed`, `not-proven` or `inconclusive`, with reasons, per-test outcomes of the base run and two change runs, and the emulator gaps. A change to the tests only gets a repair proof: verdict `repair` when the base's own tests fail and the change's pass without losing one. `unexercised` lists changed test files no run loads. 3 to 10 minutes. Rules: [docs/prove-regression.md](https://github.com/Cumulocity-IoT/c8y-ui-agent/blob/main/docs/prove-regression.md). |
 
 ## Configuration
 
@@ -61,6 +61,6 @@ c8y-ui-workbench check <app> [--spec <file>]…
 c8y-ui-workbench prove-regression <app> [--base <commit>] [--spec <file>]… [--test <name>]…
 ```
 
-`screenshot` starts a preview, takes one screenshot, stops the preview, and prints the result as JSON. `check` and `prove-regression` print the result as JSON and exit with 0 only for the status `passed` or the verdict `regression`.
+`screenshot` starts a preview, takes one screenshot, stops the preview, and prints the result as JSON. `check` and `prove-regression` print the result as JSON and exit with 0 only for the status `passed` or the verdict `regression` or `repair`.
 
 The workbench runs the repository's code (installs, dev server, the e2e runner) with its own environment: run it only where that code may run.
