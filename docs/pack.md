@@ -45,7 +45,7 @@ Resolution, by `c8y-ui-apply playbooks` and `c8y-ui-apply playbook <name>` (pack
 | Developer | `c8y-ui-agent:developer` | Yes: code, tests, local commits | The orchestrator's (`inherit`) |
 | Verifier | `c8y-ui-agent:verifier` | No: read tools, the shell for checks, the workbench without `prove_regression` | `sonnet` |
 
-The orchestrator runs `prove_regression` itself and gives the verifier the base commit, the acceptance criteria, and the verdict, never the developer's report. The verifier has no edit tools; the shell is not restricted, so "does not change files" is an instruction.
+The orchestrator runs `prove_regression` itself and gives the verifier the base commit, the acceptance criteria, the verdict, and its own observations (what it reproduced, and how), never the developer's report. The verifier has no edit tools; the shell is not restricted, so "does not change files" is an instruction.
 
 ## Hooks
 
