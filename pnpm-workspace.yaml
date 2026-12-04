@@ -42,7 +42,8 @@ auditConfig:
     # no fixed release. Cypress uses it only to unpack its own binary, which installs here never download (ignoreScripts).
     - GHSA-7pqw-9j4j-h8q3
     - GHSA-jmr9-qjv8-65gv
-    # cross-spawn 7.0 (command injection through batch files), via @semantic-release/exec > execa: Windows only, and
-    # releases run on Linux. The fix, 7.1.0 of 2026-11-28, is younger than minimumReleaseAge: replace this entry with
-    # an override from 2026-12-05.
+    # cross-spawn 7.0 (command injection through batch files; argument injection through backslashes before a double
+    # quote), via @semantic-release/exec > execa: Windows only, and releases run on Linux. The fix, 7.1.0 of
+    # 2026-11-28, is younger than minimumReleaseAge: replace both entries with an override from 2026-12-05 18:48 UTC.
     - GHSA-ghv9-86vm-4v8m
+    - GHSA-m6qr-m48x-3xhh
