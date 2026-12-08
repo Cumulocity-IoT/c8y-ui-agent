@@ -48,6 +48,8 @@ Resolution, by `c8y-ui-apply playbooks` and `c8y-ui-apply playbook <name>` (pack
 
 The orchestrator runs `prove_regression` itself and gives the verifier the base commit, the acceptance criteria, the verdict, and its own observations (what it reproduced, and how), never the developer's report. The verifier has no edit tools; the shell is not restricted, so "does not change files" is an instruction.
 
+Two rules of the roles come from tests that read a page during an animation (#35). A check that reads the page once (an accessibility scan, a measured size) runs on the resting state, and a value that changes between runs is a timing problem of the test: the developer fixes the wait, not the product code, and allows no finding for it. A workaround for a cause that other tests share goes into the shared helper, not into one test. The verifier reports a change that misses either rule.
+
 ## Hooks
 
 `hooks/guard.mjs` runs before every `Bash`, `Edit`, `Write`, `MultiEdit`, and `NotebookEdit` call and denies, with the reason for the agent:
