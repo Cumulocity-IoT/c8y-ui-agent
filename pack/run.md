@@ -58,6 +58,8 @@ You orchestrate. You do not change product code or tests yourself. To reproduce 
 
 An emulator gap is not a bug of the app: when a reproduction or a test hits a request the emulator does not answer (a gap in `check` or `screenshot`), say so instead of "cannot reproduce" or "fixed".
 
+A check that reads the page once and does not retry (an accessibility scan, a measured size, a computed color, a screenshot) is evidence only for the resting state: after the animations and transitions of what it reads have ended. During a fade or a slide it reports values that no state of the app has, different ones on each run. So compare the values of two runs before you take one as a finding. A value that changes between runs of the same code, or that the styles at rest do not contain, is a timing problem of the check, not a bug of the app: the developer fixes the check, and changes no product code and allows no finding for it.
+
 ## E2E runs
 
 Before the result of a run with commits, every app the pull request changes has an e2e run on the head commit: `check` for the app without `specs`, which runs every spec of the app. The pull request changes an app when a file under the app's directory, one of its specs, or a test file its specs use (a support file, a helper, the runner's config) differs from the default branch. In a rework round, that includes the apps of the earlier rounds.
