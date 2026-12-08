@@ -648,6 +648,8 @@ jobs:
       NUMBER: ${{ needs.context.outputs.number }}
       PLAYBOOK: ${{ needs.context.outputs.playbook }}
       PLAYBOOK_RESULT: ${{ needs.context.outputs.playbook-result }}
+      # Above static, the pull request shows the agent's e2e runs first, or that it reported none (D24).
+      PLAYBOOK_EVIDENCE: ${{ needs.context.outputs.evidence }}
       BASE: ${{ needs.context.outputs.base }}
       STALE: ${{ needs.context.outputs.stale }}
       DEFAULT_BRANCH: ${{ needs.context.outputs.default-branch }}
@@ -743,7 +745,7 @@ jobs:
           "$RUNNER_TEMP/apply/node_modules/.bin/c8y-ui-apply" apply --dir repo \
             --result "$RUNNER_TEMP/agent/result.json" --bundle "$RUNNER_TEMP/agent/agent.bundle" \
             --base "$BASE" ${STALE:+--stale "$STALE"} ${WORLD_FILE:+--world-file "$WORLD_FILE"} ${WORLD_BLOB:+--world-blob "$WORLD_BLOB"} --default-branch "$DEFAULT_BRANCH" --number "$NUMBER" --playbook "$PLAYBOOK" \
-            ${PLAYBOOK_RESULT:+--playbook-result "$PLAYBOOK_RESULT"} \
+            ${PLAYBOOK_RESULT:+--playbook-result "$PLAYBOOK_RESULT"} ${PLAYBOOK_EVIDENCE:+--playbook-evidence "$PLAYBOOK_EVIDENCE"} \
             ${AGENT_EXIT:+--agent-exit "$AGENT_EXIT"} ${AGENT_SECONDS:+--agent-seconds "$AGENT_SECONDS"} ${AGENT_RESULT:+--agent-result "$AGENT_RESULT"} \
             --timeout-minutes "$MINUTES" --max-budget-usd "$BUDGET" \
             --bot-login "$SLUG[bot]" --run-url "$RUN_URL" ${REPORT:+--report "$REPORT"} "${flags[@]}" > /dev/null

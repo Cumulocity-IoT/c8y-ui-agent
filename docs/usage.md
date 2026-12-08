@@ -46,6 +46,8 @@ In `cumulocity-ui-toolkit`, a `triage` run took about 12 minutes and a `fix` run
 
 **The status comment.** The agent keeps one comment per playbook on the issue and edits it in place on every run of that playbook, so a `fix` run does not replace the `triage` answer; a run started on its pull request keeps one there. It says what the agent did, what it found, and what evidence it has, and it links the run and the pull request.
 
+**The e2e block.** A pull request and its status comment start with the same block: whether the e2e tests passed, failed, or did not run on the agent's runner, one row per app, with the commit they are about. Read it first. Failed or not run is always the first thing in the pull request, in red or yellow, and such a pull request opens as a draft with the label `agent:e2e-failed` or `agent:e2e-not-run`. The rows are the agent's own runs, as it reports them, not CI: a green block with a red check means the test passes on the agent's runner and fails in CI, which is a finding for the next round ([result.md](result.md#the-e2e-block)).
+
 **The labels** record what the agent's runs reached. `agent:done` and `agent:failed` exclude each other, and the last run's stays. A command whose agent never started, such as a mistyped playbook, changes no labels: its answer is in a separate comment. `agent:needs-info` and `agent:not-runtime-verified` stay until you remove them.
 
 | Label | Meaning |
@@ -54,6 +56,7 @@ In `cumulocity-ui-toolkit`, a `triage` run took about 12 minutes and a `fix` run
 | `agent:needs-info` | The agent asked for information in the status comment. Answer in the thread, then start the run again |
 | `agent:not-runtime-verified` | The pull request has no `regression` proof. It is a draft, and its body says which evidence is missing and why |
 | `agent:failed` | The run did not reach a result, or the apply job rejected it. The status comment names the reason |
+| `agent:e2e-failed`, `agent:e2e-not-run` | On the pull request, not the issue: its e2e tests failed on the agent's runner, or did not run there. The next run that passes them removes the label |
 
 **The pull request** of a `fix` run has the title `fix(<app>): <summary> (#<issue>)`. The playbook asks for this content in the body; #150 in the [example](#example-issue-to-pull-request) used these headings:
 
@@ -67,7 +70,7 @@ In `cumulocity-ui-toolkit`, a `triage` run took about 12 minutes and a `fix` run
 - **For a maintainer**, if any: files the change makes out of date that the agent may not change, such as an `AGENTS.md`, with the text to change.
 - `Closes #<issue>`, so the issue closes when the pull request merges.
 
-The pull request is a draft when the proof is not `regression` or the verifier has open findings. A draft is a finished proposal with weaker evidence, not unfinished work: read the Evidence section to decide whether the evidence is enough.
+The pull request is a draft when the proof is not `regression`, the verifier has open findings, or the e2e tests of an app failed or did not run on the agent's runner. A draft is a finished proposal with weaker evidence, not unfinished work: read the Evidence section to decide whether the evidence is enough.
 
 ## Ask for changes
 

@@ -31,7 +31,7 @@ export const PLAYBOOK_LIMITS = {
 }
 
 const FIELDS = ['description', 'name', 'extends', 'gate', 'evidence', 'result']
-const EVIDENCE: Evidence[] = ['static', 'observed', 'regression']
+export const EVIDENCE: Evidence[] = ['static', 'observed', 'regression']
 const RESULTS: PlaybookResult[] = ['pull-request', 'comment']
 const PLAYBOOKS_DIR = '.c8y-agent/playbooks'
 const CONFIG_FILE = '.c8y-agent/config.yml'

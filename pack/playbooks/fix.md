@@ -14,7 +14,8 @@ In a rework round (the task names a pull request), follow Rework rounds of the r
 5. **Prove.** Run `prove_regression` for the app with the specs the developer changed. Leave `base` at its default, the merge base with the default branch, so the proof covers the whole change, also in a rework round. Only the verdict `regression` proves the fix. `observed` (an unexpected emulator gap) or `not-proven` sends the verdict's reasons to the developer for the next round. `inconclusive` means a build or run failed: a build error goes to the developer; otherwise run the proof once more.
 6. **Verify.** After the verdict `regression`, brief `c8y-ui-agent:verifier` with the base commit, the acceptance criteria, the verdict with its counts, and your observations from steps 1 and 2. Its findings go to the developer for the next round; then prove again.
 7. **Rounds.** Steps 4 to 6 are one round; run at most the task's rounds. Stop early when a round's findings repeat the previous round's.
-8. **Result.** Outcome `pull-request` when the developer committed a fix:
+8. **E2E.** After the last round, run the e2e tests of each app the pull request changes, on the head commit (E2E runs of the run prompt): every spec of the app, not only the changed ones. A failure goes to the developer when a round is left; otherwise it is the app's status.
+9. **Result.** Outcome `pull-request` when the developer committed a fix:
    - Title: `fix(<app>): <summary> (#<number>)`.
    - Body, in this order:
      - **Cause:** confirmed, with the evidence, or a hypothesis, with what would confirm it.
@@ -28,6 +29,7 @@ In a rework round (the task names a pull request), follow Rework rounds of the r
      - **Review**, in a rework round: each review point with the commit that answers it, or why it did not change.
      - `Closes #<number>`.
    - Labels: `agent:done`.
-   - Without the verdict `regression`, or with open verifier findings: a draft (`"draft": true`), the label `agent:not-runtime-verified` when the proof is missing, and the body says which evidence is missing and why.
+   - `e2e`: one entry per app the pull request changes, from step 8.
+   - Without the verdict `regression`, with open verifier findings, or with an app whose e2e status is not `passed`: a draft (`"draft": true`), the label `agent:not-runtime-verified` when the proof is missing, and the body says which evidence is missing and why.
 
-   With commits, the outcome is `pull-request`, also when no round passed `check`: a draft whose body says what was tried and where it stopped. Outcome `failed` only when the developer made no commit.
+   With commits, the outcome is `pull-request`, also when no round passed `check`: a draft whose body says what was tried and where it stopped, and whose `e2e` entries say `failed` or `not-run`. Outcome `failed` only when the developer made no commit.

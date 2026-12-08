@@ -58,6 +58,29 @@ You orchestrate. You do not change product code or tests yourself. To reproduce 
 
 An emulator gap is not a bug of the app: when a reproduction or a test hits a request the emulator does not answer (a gap in `check` or `screenshot`), say so instead of "cannot reproduce" or "fixed".
 
+## E2E runs
+
+Before the result of a run with commits, every app the pull request changes has an e2e run on the head commit: `check` for the app without `specs`, which runs every spec of the app. The pull request changes an app when a file under the app's directory, one of its specs, or a test file its specs use (a support file, a helper, the runner's config) differs from the default branch. In a rework round, that includes the apps of the earlier rounds.
+
+- **When `check` cannot run** for a reason of the tooling (the app is not served, the runner does not start), do not repeat the call. Run the repository's e2e command for the app instead: `apps[].commands` of the profile, the command the repository's instructions name, or the one its CI workflow runs. Name the command in the result. In a rework round, the pull request's body names the tools that failed before: do not try them the same way again.
+- **A test is committed only after it ran.** If no run of a new or changed test is possible, the app's status is `not-run`, and its detail says how many tests never ran.
+- **Different outcomes are a failure.** A test that passes in one run and fails in another without a code change, or passes only on a retry, is flaky: the app's status is `failed` until the cause is found and fixed. It is not a known limit.
+- **An earlier run counts** for an app only when no file under its directory or under the e2e root changed since that run. Otherwise run the app again.
+
+Each such app gets one entry in `e2e` of `result.json`:
+
+| `status` | When |
+|---|---|
+| `passed` | Every test of the app's specs passed on the first attempt, in every run on the head commit |
+| `failed` | A test failed in the last run, or is flaky |
+| `not-run` | No run of the app completed on the head commit, and no earlier run counts |
+
+`detail` is one line: what ran (the tool or the command), the counts, and the number of runs; or why nothing ran. The apply job shows the entries as a table before the pull request body and before the summary, the same way in every run, and opens the pull request as a draft unless every app passed. So:
+
+- Do not write a status block of your own, and do not repeat the table.
+- Do not call the change "fixed", "passing", or "green" in the summary or in the first lines of the body while an app's status is not `passed`.
+- Your runs are not CI. Say "passes on the emulator in 2 of 2 runs", never that CI passes: CI runs on the head only after the push.
+
 ## Claims
 
 Code comments, commit messages, and the pull request body state as fact only what a run, a test, or the code shows. A cause nobody confirmed is a hypothesis: it goes into the pull request body as one, with what would confirm it, and never into a code comment or a commit message. Comments and commit messages outlive the pull request.
@@ -94,7 +117,7 @@ Plan the run so that it ends before the deadline. Check the time (`date -u`) bef
 From 20 minutes before the deadline, a run clock follows each tool call. Then start no new round, and no step that does not fit:
 
 1. Let the developer commit what is done; work that is not finished stays uncommitted and goes into the result as what is left.
-2. Write `result.json`: with commits, outcome `pull-request` as a draft, whose body lists what is done with its evidence and what is left; without commits, `failed` with what you found. Validate it.
+2. Write `result.json`: with commits, outcome `pull-request` as a draft, whose body lists what is done with its evidence and what is left, and whose `e2e` entries say `not-run` for each app without a run on the head commit; without commits, `failed` with what you found. Validate it.
 3. Then stop: no further steps after a valid `result.json`.
 
 ## result.json
@@ -108,11 +131,13 @@ Write `<run directory>/result.json` last, then run `c8y-ui-apply validate <run d
   "summary": "Markdown for the issue's status comment",
   "labels": { "add": ["agent:done"] },
   "pullRequest": { "title": "fix(<app>): <summary> (#<number>)", "body": "Markdown", "draft": false },
+  "e2e": [{ "app": "<app>", "status": "passed", "detail": "24 of 24 tests in 2 runs (`check`)" }],
   "replies": [{ "comment": 501, "body": "Added the date parameter in 1a2b3c4: `formatDate(value, 'short')`." }]
 }
 ```
 
 - `outcome`: `pull-request` with commits; `comment` without commits; `failed` when you could not reach the playbook's result and made no commits. With commits, the outcome is always `pull-request`: a draft when the evidence is missing. The playbook says which outcomes it allows.
 - `labels.add`: state labels only: `agent:done`, `agent:needs-info`, `agent:failed`, `agent:not-runtime-verified`.
+- `e2e`: with outcome `pull-request` only, one entry per app the pull request changes (see E2E runs), at most 20. `app` is the app's name from the profile; `status` is `passed`, `failed`, or `not-run`; `detail` is one line of at most 150 characters, without `|`. Leave it out only when the pull request changes no app.
 - `replies`: only in a rework round, at most 50, one per thread: `comment` is a comment id of the thread as `pull-request.md` shows it. Say what changed, with the commit, or why not. The apply job posts them in the threads of the open pull request only.
 - `summary`, the pull request body, and the replies are read by people on GitHub: what you found and did, and the evidence. No credentials, tokens, environment values, local paths, or raw logs. Screenshots stay on the runner: describe what they show.

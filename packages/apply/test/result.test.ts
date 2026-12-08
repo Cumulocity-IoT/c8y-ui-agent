@@ -75,4 +75,27 @@ describe('parseResult', () => {
     expect(errors({ ...PR, replies: many })).toEqual([`replies: ${LIMITS.replies + 1} replies, at most ${LIMITS.replies}`])
     expect(errors({ ...PR, replies: [{ comment: 1, body: 'x'.repeat(LIMITS.reply + 1) }] })).toEqual([`replies[0].body: ${LIMITS.reply + 1} characters, at most ${LIMITS.reply}`])
   })
+
+  it('takes the e2e runs of a pull request, one entry per app', () => {
+    const run = { app: 'kpi-widget', status: 'passed', detail: '12 of 12 tests in 2 runs (`check`)' }
+    expect(parseResult(json({ ...PR, e2e: [run, { app: '@scope/map.widget', status: 'not-run', detail: 'The app was not served.' }] })).ok).toBe(true)
+    expect(errors({ ...PR, e2e: [run, { ...run, status: 'failed' }, { app: 'a`b', status: 'flaky', detail: '', at: 1 }, 'kpi-widget', { app: 'x'.repeat(LIMITS.e2eApp + 1), status: 'failed', detail: 'a | b' }] })).toEqual([
+      'e2e[1].app: kpi-widget has an entry already; one per app',
+      'e2e[2]."at": unknown field',
+      `e2e[2].app: must be the app's name from the profile (letters, digits, and @ . / _ -; at most ${LIMITS.e2eApp} characters)`,
+      'e2e[2].status: must be one of passed, failed, not-run',
+      'e2e[2].detail: must be a non-empty string',
+      'e2e[3]: must be an object with app, status, and detail',
+      `e2e[4].app: must be the app's name from the profile (letters, digits, and @ . / _ -; at most ${LIMITS.e2eApp} characters)`,
+      'e2e[4].detail: must be one line without "|": it is a table cell',
+    ])
+    expect(errors({ ...PR, e2e: [{ ...run, detail: 'a\nb' }] })).toEqual(['e2e[0].detail: must be one line without "|": it is a table cell'])
+    expect(errors({ ...PR, e2e: [{ ...run, detail: 'x'.repeat(LIMITS.e2eDetail + 1) }] })).toEqual([`e2e[0].detail: ${LIMITS.e2eDetail + 1} characters, at most ${LIMITS.e2eDetail}`])
+    const empty = 'e2e: must be a list of { app, status, detail }, one per app the pull request changes; leave it out when it changes none'
+    expect(errors({ ...PR, e2e: [] })).toEqual([empty])
+    expect(errors({ ...PR, e2e: { app: 'kpi-widget' } })).toEqual([empty])
+    const many = Array.from({ length: LIMITS.e2e + 1 }, (_, i) => ({ ...run, app: `app-${i}` }))
+    expect(errors({ ...PR, e2e: many })).toEqual([`e2e: ${LIMITS.e2e + 1} apps, at most ${LIMITS.e2e}`])
+    expect(errors({ version: 1, outcome: 'comment', summary: 's', e2e: [run] })).toEqual(['e2e: only allowed with outcome pull-request, not comment'])
+  })
 })

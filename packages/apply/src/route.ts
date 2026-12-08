@@ -1,6 +1,7 @@
 // The filter job: decides from the event alone whether a run starts, for which issue and playbook; for a command on a
 // pull request, the context job reads both from its branch. No token, no checkout. See docs/workflow.md.
 import { PLAYBOOK } from './check'
+import { E2E_LABELS } from './e2e'
 import { STATE_LABELS } from './result'
 
 export const HANDLE = '@c8y-ui-agent'
@@ -142,7 +143,7 @@ export function route(eventName: string, event: RouteEvent): Route {
     if (opener !== undefined && opener === event.sender?.login && !ASSOCIATIONS.includes(event.issue?.author_association ?? 'NONE'))
       return skip(`the label was added by the issue's author, whose association ${event.issue?.author_association ?? 'NONE'} cannot start a run`)
     const label = event.label?.name ?? ''
-    if (!label.startsWith('agent:') || STATE_LABELS.includes(label))
+    if (!label.startsWith('agent:') || STATE_LABELS.includes(label) || E2E_LABELS.includes(label))
       return skip(`the label ${label} is no playbook label`)
     const playbook = label.slice('agent:'.length)
     if (!PLAYBOOK.test(playbook))

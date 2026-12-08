@@ -3,8 +3,11 @@
 // docs/result.md.
 import { branchName, check, UsageError } from './check'
 import type { CheckOptions, CheckReport } from './check'
+import { E2E_LABELS, e2eReport, needsE2e, withoutE2e } from './e2e'
+import type { E2eReport } from './e2e'
 import { git } from './git'
 import type { GitHub, PullRequest } from './github'
+import type { Evidence } from './playbook'
 import type { AgentResult } from './result'
 import type { Violation } from './paths'
 
@@ -51,6 +54,11 @@ export interface ApplyOptions extends CheckOptions {
    * not-started comment, and the state labels stay as the last agent run left them.
    */
   notStarted?: boolean
+  /**
+   * The playbook's minimum evidence, from its resolution in the workflow (`c8y-ui-apply playbook`): above `static`, a
+   * pull request shows the e2e block also when the result names no e2e run. Without it, only when it names some.
+   */
+  playbookEvidence?: Evidence
   log?: (line: string) => void
 }
 
@@ -144,6 +152,17 @@ async function postReplies(options: ApplyOptions, branch: string, replies: NonNu
   return missed
 }
 
+/**
+ * The pull request's e2e label: the one of the block's state, and neither when every app passed. On the pull request,
+ * not the issue: that is where its state is read.
+ */
+async function labelE2e(options: ApplyOptions, pullRequest: number, e2e: E2eReport): Promise<void> {
+  for (const label of E2E_LABELS.filter(label => label !== e2e.label))
+    await options.github.removeLabel(pullRequest, label)
+  if (e2e.label)
+    await options.github.addLabels(pullRequest, [e2e.label])
+}
+
 /** git configuration for the push, through the environment: the token is not on the command line or in the checkout's config. */
 export function pushEnv(remote: string, token: string): Record<string, string> {
   if (!/^https?:\/\//.test(remote))
@@ -207,10 +226,19 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
     return reject(options, report, report.violations)
 
   const result = report.result
+  // The agent's e2e runs, in the same form before the pull request body and the summary (D24).
+  const e2e = result.outcome === 'pull-request' && report.head
+    ? e2eReport(result.e2e, { required: needsE2e(options.playbookEvidence), head: report.head })
+    : undefined
+  // Before the agent's text, without a block the agent copied from the last round's body.
+  const withE2e = (text: string): string => e2e ? `${e2e.text}\n\n${withoutE2e(text)}` : text
   let pullRequest: PullRequest | undefined
   try {
     if (result.outcome === 'pull-request' && report.head && result.pullRequest) {
-      const { title, body, draft = false } = result.pullRequest
+      const { title } = result.pullRequest
+      const body = withE2e(result.pullRequest.body)
+      // E2e tests that failed or did not run on the agent's runner: a draft, whatever the result asks for.
+      const draft = result.pullRequest.draft === true || (e2e !== undefined && e2e.state !== 'passed')
       const open = await options.github.openPullRequest(report.branch)
       // The setup playbook changes .c8y-agent/ only in a draft; a pull request someone marked ready is not one.
       const config = report.files.filter(file => file.startsWith('.c8y-agent/'))
@@ -228,6 +256,10 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
         ? await options.github.updatePullRequest(open.number, { title, body })
         : await options.github.createPullRequest({ title, body, head: report.branch, base: options.defaultBranch, draft })
       log(`pull request #${pullRequest.number}`)
+      if (e2e) {
+        await labelE2e(options, pullRequest.number, e2e)
+        log(`e2e on the agent's runner: ${e2e.state}`)
+      }
     }
     const missed = result.replies?.length ? await postReplies(options, report.branch, result.replies, pullRequest) : []
     if (options.notStarted) {
@@ -246,7 +278,7 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
     // No link to the pull request in its own status comment.
     const link = pullRequest && pullRequest.number !== options.report ? `\n\nPull request: #${pullRequest.number}` : ''
     const notPosted = missed.length > 0 ? `\n\nReplies not posted: ${missed.join('; ')}.` : ''
-    const comment = await upsertStatus(options, `${result.summary}${link}${notPosted}${footer(options.runUrl)}`)
+    const comment = await upsertStatus(options, `${withE2e(result.summary)}${link}${notPosted}${footer(options.runUrl)}`)
     return {
       ok: true,
       report,
@@ -262,7 +294,7 @@ export async function apply(options: ApplyOptions): Promise<Applied> {
       comment = await upsertStatus(options, [
         `**The result passed its checks, but writing it failed:** ${oneLine(message)}`,
         '',
-        result.summary,
+        withE2e(result.summary),
       ].join('\n') + footer(options.runUrl))
       await markFailed(options)
     }
