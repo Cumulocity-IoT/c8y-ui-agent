@@ -111,6 +111,9 @@ describe('route', () => {
     const labeled = (name: string): Record<string, unknown> => ({ action: 'labeled', sender: { login: 'alice', type: 'User' }, issue: { number: 7 }, label: { name } })
     expect(route('issues', labeled('agent:fix'))).toEqual({ run: true, number: 7, playbook: 'fix', trigger: 'label' })
     expect(route('issues', labeled('agent:done'))).toMatchObject({ run: false })
+    // The apply job's labels for a pull request's e2e state.
+    expect(route('issues', labeled('agent:e2e-failed'))).toMatchObject({ run: false, reason: 'the label agent:e2e-failed is no playbook label' })
+    expect(route('issues', labeled('agent:e2e-not-run'))).toMatchObject({ run: false })
     expect(route('issues', labeled('bug'))).toMatchObject({ run: false })
     expect(route('issues', labeled('agent:Fix'))).toMatchObject({ run: false })
     expect(route('issues', { ...labeled('agent:fix'), sender: { login: 'c8y-ui-agent[bot]', type: 'Bot' } })).toMatchObject({ run: false })

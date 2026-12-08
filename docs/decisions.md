@@ -286,3 +286,28 @@ Rejected:
 - Clearing every state label on a failed run: `agent:needs-info` and `agent:not-runtime-verified` can still be true after a failed rework round.
 
 Decided on 2026-12-04.
+
+## D24: A pull request starts with the agent's e2e runs, and one that did not pass them is a draft
+
+On cumulocity-ui-toolkit#157 (c8y-ui-agent#35), one rework round committed 8 tests that had never run, because `check` could not serve the app; the next one reported "Fixed" after two passing runs of one app on the agent's runner, did not run the second app of the pull request again, and CI failed in both. Each time the pull request body said what had and had not run, in the Evidence section of a body of 10,000 characters. A reader takes the first line, "Fixed", and the pull request is where the state of a change is read, not the issue.
+
+- **A run before the result:** `run.md` asks for an e2e run of every app the pull request changes, on the head commit and with every spec of the app: the apps of earlier rounds too, and with the repository's own e2e command when `check` cannot run for a reason of the tooling. A test is committed only after it ran. A test with different outcomes between runs is a failure, not a known limit.
+- **A field, not prose:** `result.json` gets `e2e`: one entry per app with `passed`, `failed`, or `not-run` and one line of detail. The agent states the outcome once, in a form that code can place.
+- **The apply job writes the block:** the entries become a GitHub alert with a table, as the first lines of the pull request body and of the status comment. Its place, order, wording, and colors are the same in every run, also when everything passed, so a reader learns to look there and a missing block is noticed. The agent writes no block of its own.
+- **Missing is a state:** when the playbook's evidence is `observed` or `regression` and the result has no `e2e`, the block says "not reported". The level comes from the workflow (`--playbook-evidence`), as the playbook's result does (D16). A playbook with `static` evidence has no e2e run to name and gets no block without entries.
+- **Draft and label:** a new pull request opens as a draft unless every app passed, whatever the result asks for. The pull request gets `agent:e2e-failed` or `agent:e2e-not-run`, so its list entry shows the state; a later run that passes removes it. An open pull request keeps its draft state, as before: a run never changes it.
+- **Not CI:** the block names the commit and says that the runs are the agent's own. The prompt forbids "fixed" and "passing" in the summary while an app is not `passed`, and any claim about CI.
+
+The entries are the agent's statement: it controls its runner, so the apply job cannot check them. They only restrict (a draft, a label), so a false `failed` costs a click and a false `passed` is caught by CI, as before. The gain is against oversight, not against a hostile run.
+
+Rejected:
+
+- A rule for the first line of the agent's text only: the form drifts from run to run, and nothing notices a missing line.
+- Rejecting a result whose e2e tests did not pass, so that nothing is pushed: the commits and the report of why the run stopped would be lost, and a draft that says "failed" is the more useful state.
+- Requiring `e2e` in every pull request result: a playbook without runtime evidence, such as one that changes documentation, would have to report runs it does not need.
+- A check run or commit status on the head commit: the natural place on a pull request, but the App has no Checks or Commit statuses permission (github-app.md). It can follow when the workbench records its runs.
+- Turning an open, ready pull request back into a draft: the maintainer marked it ready, and a run never changes the draft state of an open pull request ([usage.md](usage.md#ask-for-changes)).
+
+Not yet: the workbench does not record its `check` and `prove_regression` runs for the apply job (c8y-ui-agent#23, finding 6). With that record, the apply job can compare the entries with what ran.
+
+Decided on 2026-12-08.

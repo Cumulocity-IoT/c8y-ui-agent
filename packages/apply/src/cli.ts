@@ -11,7 +11,8 @@ import type { AgentStop, CheckOptions } from './check'
 import { deadline } from './deadline'
 import { resolvePullRequest, startsReview, writeContext } from './context'
 import { GitHub } from './github'
-import { listPlaybooks, PlaybookError, resolvePlaybook, runPrompt } from './playbook'
+import { EVIDENCE, listPlaybooks, PlaybookError, resolvePlaybook, runPrompt } from './playbook'
+import type { Evidence } from './playbook'
 import { parseResult } from './result'
 import { route, RouteError } from './route'
 import type { Trigger } from './route'
@@ -58,8 +59,12 @@ const USAGE = `Usage:
                                              GITHUB_REPOSITORY, GITHUB_RUN_ID), and back
   c8y-ui-apply check <options>               check result and bundle in a fresh checkout; no token
   c8y-ui-apply apply <options> --bot-login <login> [--run-url <url>] [--remove-label <label>]… [--report <n>] [--not-started]
+                     [--playbook-evidence <level>]
                                              check again, then push, open the pull request, reply, label and comment;
                                              --report: the pull request for the status comment (default: the issue);
+                                             --playbook-evidence: the playbook's evidence from c8y-ui-apply playbook
+                                             (static, observed, regression): above static, a pull request shows the
+                                             e2e block also when the result names no e2e run;
                                              --not-started: the agent never ran (playbook error, world pull): the
                                              not-started comment, and no state labels;
                                              token in GH_TOKEN, repository in GITHUB_REPOSITORY
@@ -97,6 +102,7 @@ const { values, positionals } = parseArgs({
     'number': { type: 'string' },
     'playbook': { type: 'string' },
     'playbook-result': { type: 'string' },
+    'playbook-evidence': { type: 'string' },
     'agent-exit': { type: 'string' },
     'agent-result': { type: 'string' },
     'timeout-minutes': { type: 'string' },
@@ -312,6 +318,9 @@ async function main(): Promise<number> {
       const parsed = parseResult(readFileSync(file, 'utf8'))
       if (parsed.ok) {
         log('result.json is valid')
+        // Valid, because a playbook without runtime evidence has no e2e run to name; the agent cannot miss the effect.
+        if (parsed.result.outcome === 'pull-request' && parsed.result.e2e === undefined)
+          log('note: no e2e entries. If the playbook\'s evidence is observed or regression, the pull request opens as a draft that starts with "E2E tests on the agent\'s runner: not reported".')
         return 0
       }
       for (const error of parsed.errors)
@@ -380,6 +389,9 @@ async function main(): Promise<number> {
         if (!/^agent:[a-z0-9][a-z0-9-]{0,43}$/.test(label))
           throw new UsageError(`--remove-label takes agent:<name> labels, not ${label}`)
       }
+      const evidence = values['playbook-evidence'] as Evidence | undefined
+      if (evidence !== undefined && !EVIDENCE.includes(evidence))
+        throw new UsageError(`--playbook-evidence must be one of ${EVIDENCE.join(', ')}, not ${evidence}`)
       const applied = await apply({
         ...checkOptions(),
         github: client,
@@ -390,6 +402,7 @@ async function main(): Promise<number> {
         removeLabels,
         ...(values.report ? { report: positive('report') } : {}),
         ...(values['not-started'] ? { notStarted: true } : {}),
+        ...(evidence ? { playbookEvidence: evidence } : {}),
         log,
       })
       if (applied.pullRequest)

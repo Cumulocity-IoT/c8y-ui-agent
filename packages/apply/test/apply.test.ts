@@ -80,6 +80,76 @@ describe('apply', () => {
     expect(calls[6]?.body).toEqual({ body: `${MARKER}\nFixed the empty state.\n\nPull request: #40\n\n<sub>[Run](https://github.test/run/1)</sub>` })
   })
 
+  it('puts the e2e block first in the pull request body and the status comment, and makes a failed run a labeled draft', async () => {
+    const head = commit(r.agent, { 'src/app.ts': 'fixed\n' })
+    const { github, calls } = fakeGitHub()
+    const e2e = [
+      { app: 'kpi-widget', status: 'passed', detail: '12 of 12 tests in 2 runs' },
+      { app: 'layered-map-widget', status: 'failed', detail: '3 of 24 tests failed in 1 of 2 runs' },
+    ]
+    await apply({ ...options({ ...PR, e2e }, github), playbookEvidence: 'regression' })
+    const block = [
+      '> [!CAUTION]',
+      `> ❌ **E2E tests on the agent's runner: failed** (1 failed, 1 passed) · commit \`${head.slice(0, 7)}\``,
+      '>',
+      '> | App | E2E tests | Detail |',
+      '> |---|---|---|',
+      '> | `layered-map-widget` | ❌ Failed | 3 of 24 tests failed in 1 of 2 runs |',
+      '> | `kpi-widget` | ✅ Passed | 12 of 12 tests in 2 runs |',
+      '>',
+      '> Runs on the agent\'s own runner, as the agent reports them. Not CI: see the pull request\'s checks.',
+    ].join('\n')
+    expect(calls.map(c => `${c.method} ${c.path.split('?')[0]}`)).toEqual([
+      'GET /pulls',
+      'POST /pulls',
+      'DELETE /issues/40/labels/agent%3Ae2e-not-run',
+      'POST /issues/40/labels',
+      'DELETE /issues/12/labels/agent%3Afix',
+      'DELETE /issues/12/labels/agent%3Afailed',
+      'POST /issues/12/labels',
+      'GET /issues/12/comments',
+      'POST /issues/12/comments',
+    ])
+    // The result asks for no draft: the failed run decides.
+    expect(calls[1]?.body).toEqual({ title: 'fix: x', body: `${block}\n\nBody`, head: 'agent/12-fix', base: 'main', draft: true })
+    expect(calls[3]?.body).toEqual({ labels: ['agent:e2e-failed'] })
+    expect(calls[8]?.body).toEqual({ body: `${MARKER}\n${block}\n\nFixed the empty state.\n\nPull request: #40\n\n<sub>[Run](https://github.test/run/1)</sub>` })
+  })
+
+  it('shows e2e runs that passed without forcing a draft, and clears the pull request\'s e2e labels', async () => {
+    commit(r.agent, { 'src/app.ts': 'fixed\n' })
+    const created = fakeGitHub()
+    const e2e = [{ app: 'kpi-widget', status: 'passed', detail: '12 of 12 tests in 2 runs' }]
+    await apply({ ...options({ ...PR, e2e }, created.github), playbookEvidence: 'regression' })
+    expect(created.calls[1]?.body).toMatchObject({ draft: false, body: expect.stringMatching(/^> \[!NOTE\]\n> ✅ \*\*E2E tests on the agent's runner: passed\*\* · commit `[0-9a-f]{7}`\n[^]*\n\nBody$/) })
+    expect(created.calls.filter(c => c.path.startsWith('/issues/40/labels')).map(c => `${c.method} ${c.path}`)).toEqual([
+      'DELETE /issues/40/labels/agent%3Ae2e-failed',
+      'DELETE /issues/40/labels/agent%3Ae2e-not-run',
+    ])
+  })
+
+  it('says that no e2e run was reported where the playbook needs runtime evidence, and only there', async () => {
+    commit(r.agent, { 'src/app.ts': 'fixed\n' })
+    // An open pull request keeps its state: the block and the label say it.
+    const open = fakeGitHub({ pulls: [{ number: 31, html_url: 'u', draft: false }] })
+    // The agent copied the last round's block from the body it read: only this run's is shown.
+    const copied = '> [!NOTE]\n> ✅ **E2E tests on the agent\'s runner: passed** · commit `1a2b3c4`\n>\n> | App | E2E tests | Detail |\n\nBody'
+    await apply({ ...options({ ...PR, pullRequest: { title: 'fix: x', body: copied } }, open.github), playbookEvidence: 'observed' })
+    const patch = open.calls.find(c => c.method === 'PATCH' && c.path === '/pulls/31')
+    expect(patch?.body).toEqual({ title: 'fix: x', body: expect.stringMatching(/^> \[!WARNING\]\n> ⚠️ \*\*E2E tests on the agent's runner: not reported\*\*[^]*\n\nBody$/) })
+    expect((patch?.body as { body: string }).body).not.toContain('1a2b3c4')
+    expect(open.calls.find(c => c.path === '/issues/31/labels')?.body).toEqual({ labels: ['agent:e2e-not-run'] })
+
+    const created = fakeGitHub()
+    await apply({ ...options(PR, created.github), playbookEvidence: 'observed' })
+    expect(created.calls[1]?.body).toMatchObject({ draft: true })
+
+    const docs = fakeGitHub()
+    await apply({ ...options(PR, docs.github), playbookEvidence: 'static' })
+    expect(docs.calls[1]?.body).toEqual({ title: 'fix: x', body: 'Body', head: 'agent/12-fix', base: 'main', draft: false })
+    expect(docs.calls.some(c => c.path.startsWith('/issues/40/labels'))).toBe(false)
+  })
+
   it('updates the open pull request and only the App\'s status comment', async () => {
     commit(r.agent, { 'src/app.ts': 'fixed\n' })
     const { github, calls } = fakeGitHub({

@@ -14,6 +14,13 @@ export const LIMITS = {
   /** Replies in review threads, and the characters of each. */
   replies: 50,
   reply: 10_000,
+  /**
+   * Apps in `e2e`, and the characters of an app's name and of its detail: the block the apply job puts before the
+   * pull request body and the summary (e2e.ts) must fit into GitHub's 65,536 characters next to `text`.
+   */
+  e2e: 20,
+  e2eApp: 50,
+  e2eDetail: 150,
 }
 
 /** Labels the agent may remove: the `agent:` namespace, at most 50 characters as on GitHub. */
@@ -26,6 +33,24 @@ export const LABEL = /^agent:[a-z0-9][a-z0-9-]{0,43}$/
 export const STATE_LABELS = ['agent:working', 'agent:needs-info', 'agent:needs-approval', 'agent:done', 'agent:failed', 'agent:not-runtime-verified']
 
 export type Outcome = 'pull-request' | 'comment' | 'failed'
+
+/**
+ * How an app's e2e tests ended on the agent's runner, at the result's head commit. `passed`: every test of the app's
+ * specs passed. `failed`: a test failed, or passed in one run and failed in another. `not-run`: no run completed.
+ */
+export type E2eStatus = 'passed' | 'failed' | 'not-run'
+
+export const E2E_STATUSES: E2eStatus[] = ['passed', 'failed', 'not-run']
+
+/** An app's name as the profile gives it: a folder or an Angular project. It is shown as code, so no backticks. */
+const E2E_APP = /^[\w@.-][\w@./-]*$/
+
+export interface E2eRun {
+  app: string
+  status: E2eStatus
+  /** One line: what ran, with its counts, or why nothing ran. A table cell, so without `|`. */
+  detail: string
+}
 
 export interface AgentResult {
   version: typeof RESULT_VERSION
@@ -44,6 +69,12 @@ export interface AgentResult {
    * pull-request.md shows it. The apply job posts only those of that pull request's threads.
    */
   replies?: Array<{ comment: number, body: string }>
+  /**
+   * The e2e runs on the agent's runner, one entry per app the pull request changes; only with outcome `pull-request`.
+   * The apply job shows them before the pull request body and the summary (e2e.ts). The agent's own statement, as the
+   * rest of the file: it only makes a pull request a draft, never the reverse.
+   */
+  e2e?: E2eRun[]
 }
 
 export type Parsed = { ok: true, result: AgentResult } | { ok: false, errors: string[] }
@@ -98,7 +129,7 @@ export function parseResult(source: string): Parsed {
     return { ok: false, errors: ['result.json must be a JSON object'] }
 
   const errors: string[] = []
-  unknownKeys(value, ['version', 'outcome', 'summary', 'labels', 'pullRequest', 'replies'], '', errors)
+  unknownKeys(value, ['version', 'outcome', 'summary', 'labels', 'pullRequest', 'replies', 'e2e'], '', errors)
   if (value.version !== RESULT_VERSION)
     errors.push(`version: must be ${RESULT_VERSION}`)
   if (!OUTCOMES.includes(value.outcome as Outcome))
@@ -158,6 +189,38 @@ export function parseResult(source: string): Parsed {
   }
   if (value.outcome === 'failed' && value.replies !== undefined)
     errors.push('replies: not allowed with outcome failed')
+
+  if (value.e2e !== undefined) {
+    if (!Array.isArray(value.e2e) || value.e2e.length === 0) {
+      errors.push('e2e: must be a list of { app, status, detail }, one per app the pull request changes; leave it out when it changes none')
+    }
+    else {
+      if (value.e2e.length > LIMITS.e2e)
+        errors.push(`e2e: ${value.e2e.length} apps, at most ${LIMITS.e2e}`)
+      const seen = new Set<string>()
+      value.e2e.forEach((run: unknown, index) => {
+        const at = `e2e[${index}]`
+        if (!isObject(run)) {
+          errors.push(`${at}: must be an object with app, status, and detail`)
+          return
+        }
+        unknownKeys(run, ['app', 'status', 'detail'], `${at}.`, errors)
+        if (typeof run.app !== 'string' || !E2E_APP.test(run.app) || run.app.length > LIMITS.e2eApp)
+          errors.push(`${at}.app: must be the app's name from the profile (letters, digits, and @ . / _ -; at most ${LIMITS.e2eApp} characters)`)
+        else if (seen.has(run.app))
+          errors.push(`${at}.app: ${run.app} has an entry already; one per app`)
+        else
+          seen.add(run.app)
+        if (!E2E_STATUSES.includes(run.status as E2eStatus))
+          errors.push(`${at}.status: must be one of ${E2E_STATUSES.join(', ')}`)
+        text(run.detail, `${at}.detail`, LIMITS.e2eDetail, errors)
+        if (typeof run.detail === 'string' && /[\r\n|]/.test(run.detail))
+          errors.push(`${at}.detail: must be one line without "|": it is a table cell`)
+      })
+    }
+  }
+  if (value.outcome !== 'pull-request' && value.e2e !== undefined)
+    errors.push(`e2e: only allowed with outcome pull-request, not ${String(value.outcome)}`)
 
   if (value.outcome === 'pull-request' && value.pullRequest === undefined)
     errors.push('pullRequest: required with outcome pull-request')
